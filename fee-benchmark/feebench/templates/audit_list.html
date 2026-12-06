@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}Audit log{% endblock %}
+{% block content %}
+<h1>Audit log</h1>
+<p class="muted">Read-only. Times are Eastern Time (ET).</p>
+<form method="get" class="filters">
+  <label>From <input type="date" name="from" value="{{ filters['from'] or '' }}"></label>
+  <label>To <input type="date" name="to" value="{{ filters['to'] or '' }}"></label>
+  <label>User <select name="user"><option value="">All</option>
+    {% for u in users %}<option value="{{ u.id }}"{% if filters.user == u.id|string %} selected{% endif %}>{{ u.email }}</option>{% endfor %}
+  </select></label>
+  <label>Action <select name="action"><option value="">All</option>
+    {% for k, label in actions.items() %}<option value="{{ k }}"{% if filters.action == k %} selected{% endif %}>{{ label }}</option>{% endfor %}
+  </select></label>
+  <label>Object type <select name="object_type"><option value="">All</option>
+    {% for t in object_types %}<option value="{{ t }}"{% if filters.object_type == t %} selected{% endif %}>{{ t }}</option>{% endfor %}
+  </select></label>
+  <button type="submit">Filter</button>
+</form>
+<p class="count"><span id="match-count">{{ total }}</span> {{ 'entry' if total == 1 else 'entries' }}{% if filtered %} match these filters{% endif %}</p>
+{% if rows %}
+<table>
+  <thead><tr><th>When (ET)</th><th>User</th><th>Action</th><th>Object type</th><th>Object ID</th><th></th></tr></thead>
+  <tbody>
+  {% for r in rows %}
+    <tr data-audit-id="{{ r.id }}">
+      <td>{{ r.occurred_at|et }}</td><td>{{ r.user_email or 'system' }}</td>
+      <td>{{ actions.get(r.action, r.action) }}</td><td>{{ r.object_type }}</td><td>{{ r.object_id or '' }}</td>
+      <td><a href="{{ url_for('audit_views.audit_detail', entry_id=r.id) }}">View</a></td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+<nav class="pager">
+  {% if page > 1 %}<a href="{{ page_url(page - 1) }}">Newer</a>{% endif %}
+  <span>Page {{ page }} of {{ pages }}</span>
+  {% if page < pages %}<a href="{{ page_url(page + 1) }}">Older</a>{% endif %}
+</nav>
+{% else %}
+<p class="empty">{{ empty_message }}</p>
+{% endif %}
+{% endblock %}

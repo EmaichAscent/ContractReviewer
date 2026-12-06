@@ -1,0 +1,12 @@
+# Config-as-code for the FUTURE Railway service "cli-fee-benchmark".
+# Nothing has been created on Railway. This file has no effect until a service is
+# created with root directory "fee-benchmark", which needs Andrea's written approval.
+[build]
+builder = "DOCKERFILE"
+dockerfilePath = "Dockerfile"
+watchPatterns = ["fee-benchmark/**"]
+
+[deploy]
+healthcheckPath = "/healthz"
+healthcheckTimeout = 60
+restartPolicyType = "ON_FAILURE"

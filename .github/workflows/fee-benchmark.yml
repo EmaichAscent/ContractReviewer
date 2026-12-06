@@ -1,0 +1,35 @@
+name: Fee benchmark app tests
+
+# CLI Contract Review fee-benchmark app (fee-benchmark/). Separate from the
+# existing ContractReviewer app's "Tests" workflow. Runs only when files in
+# fee-benchmark/ change in a pull request.
+on:
+  pull_request:
+    paths:
+      - "fee-benchmark/**"
+      - ".github/workflows/fee-benchmark.yml"
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    defaults:
+      run:
+        working-directory: fee-benchmark
+    env:
+      TEST_PG_ADMIN_URL: postgresql+psycopg://postgres@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements-dev.txt
+      # Includes the route-role check (CLI-US-004 AC6): fails if any route has no declared role.
+      - run: python -m pytest -v

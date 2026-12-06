@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}Settings{% endblock %}
+{% block content %}
+<h1>Settings</h1>
+{% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+<section class="card">
+  <h2>Invite domain limit</h2>
+  <p class="muted">Off by default. When on, invites are only accepted for one email domain.</p>
+  <form method="post">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label><input type="checkbox" name="enabled"{% if domain_limit.enabled %} checked{% endif %}> Limit invites to one domain</label>
+    <label>Domain <input type="text" name="domain" value="{{ domain_limit.domain }}" placeholder="example.com"></label>
+    <button type="submit">Save</button>
+  </form>
+</section>
+{% endblock %}

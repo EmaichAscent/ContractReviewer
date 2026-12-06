@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block title %}Users{% endblock %}
+{% block content %}
+<h1>Users</h1>
+{% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+{% if link %}
+<section class="card linkbox">
+  <h2>One-time link for {{ link_user.email }}</h2>
+  <p>This link sets a password once and is valid for 24 hours (until {{ link_expires|et }}). The app does not send email: copy the link and send it yourself. Issuing a new link cancels this one.</p>
+  <p><code class="onetime-link">{{ link }}</code></p>
+</section>
+{% endif %}
+<section class="card">
+  <h2>Invite a staff member</h2>
+  {% if domain_limit.enabled %}<p class="muted">Invites are limited to {{ domain_limit.domain }}.</p>{% endif %}
+  <form method="post" action="{{ url_for('users.invite') }}" class="inline">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label>Email <input type="email" name="email" required></label>
+    <label>Name <input type="text" name="display_name" maxlength="120"></label>
+    <label>Role <select name="role">{% for r in roles %}<option value="{{ r }}"{% if r == 'reviewer' %} selected{% endif %}>{{ r|capitalize }}</option>{% endfor %}</select></label>
+    <button type="submit">Invite</button>
+  </form>
+</section>
+<table>
+  <thead><tr><th>Email</th><th>Name</th><th>Role</th><th>Status</th><th>Actions</th></tr></thead>
+  <tbody>
+  {% for u in users %}
+  <tr data-user-id="{{ u.id }}">
+    <td>{{ u.email }}</td><td>{{ u.display_name }}</td>
+    <td class="role">{{ u.role|capitalize }}</td><td class="status">{{ u.status|capitalize }}</td>
+    <td>
+      <form method="post" action="{{ url_for('users.change_role', user_id=u.id) }}" class="inline">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="role" value="{{ 'reviewer' if u.role == 'admin' else 'admin' }}">
+        <button type="submit">Make {{ 'Reviewer' if u.role == 'admin' else 'Admin' }}</button>
+      </form>
+      {% if u.status == 'deactivated' %}
+      <form method="post" action="{{ url_for('users.reactivate', user_id=u.id) }}" class="inline">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button type="submit">Reactivate</button>
+      </form>
+      {% else %}
+      <form method="post" action="{{ url_for('users.deactivate', user_id=u.id) }}" class="inline">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button type="submit">Deactivate</button>
+      </form>
+      <form method="post" action="{{ url_for('users.new_link', user_id=u.id) }}" class="inline">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button type="submit">New one-time link</button>
+      </form>
+      {% endif %}
+    </td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endblock %}

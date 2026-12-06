@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>{% block title %}CLI Fee Benchmark{% endblock %} · CLI Contract Review</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <header class="top">
+    <span class="brand">CLI Contract Review · Fee Benchmark</span>
+    {% if app_env != 'production' %}<span class="envtag">{{ app_env }}</span>{% endif %}
+    {% if me %}
+    <nav class="menu" aria-label="Main menu">
+      <a href="{{ url_for('library.library') }}" data-menu="library">Library</a>
+      {% if me.role == 'admin' %}
+      <a href="{{ url_for('users.users_page') }}" data-menu="users">Users</a>
+      <a href="{{ url_for('admin_stubs.fee_types') }}" data-menu="fee-types">Fee types</a>
+      <a href="{{ url_for('admin_stubs.suggestions') }}" data-menu="suggestions">Suggestions</a>
+      <a href="{{ url_for('audit_views.audit_list') }}" data-menu="audit">Audit log</a>
+      <a href="{{ url_for('users.settings_page') }}" data-menu="settings">Settings</a>
+      {% endif %}
+    </nav>
+    <form method="post" action="{{ url_for('auth.sign_out') }}" class="signout">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <span class="who">{{ me.email }} ({{ me.role|capitalize }})</span>
+      <button type="submit">Sign out</button>
+    </form>
+    {% endif %}
+  </header>
+  <main>
+    {% with msgs = get_flashed_messages() %}{% for m in msgs %}<p class="flash">{{ m }}</p>{% endfor %}{% endwith %}
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>

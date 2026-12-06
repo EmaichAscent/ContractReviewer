@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Audit entry {{ e.id }}{% endblock %}
+{% block content %}
+<h1>Audit entry {{ e.id }}</h1>
+<dl class="meta">
+  <dt>When</dt><dd>{{ e.occurred_at|et }}</dd>
+  <dt>User</dt><dd>{{ e.user_email or 'system' }}</dd>
+  <dt>Action</dt><dd>{{ action_label }}</dd>
+  <dt>Object</dt><dd>{{ e.object_type }} {{ e.object_id or '' }}</dd>
+</dl>
+{% if changes %}
+<table class="changes">
+  <thead><tr><th>Field</th><th>Old value</th><th>New value</th></tr></thead>
+  <tbody>{% for c in changes %}<tr><td>{{ c.field }}</td><td class="old">{{ c.old }}</td><td class="new">{{ c.new }}</td></tr>{% endfor %}</tbody>
+</table>
+{% endif %}
+{% if details %}
+<h2>Details</h2>
+<dl class="meta">{% for k, v in details.items() %}<dt>{{ k }}</dt><dd>{{ v }}</dd>{% endfor %}</dl>
+{% endif %}
+<p><a href="{{ url_for('audit_views.audit_list') }}">Back to audit log</a></p>
+{% endblock %}

@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}Library{% endblock %}
+{% block content %}
+<h1>Library</h1>
+<section class="card">
+  <form method="post" action="{{ url_for('library.upload') }}" enctype="multipart/form-data" class="inline">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="file" name="file" accept=".pdf,.doc,.docx,.xlsx" required>
+    <button type="submit">Upload</button>
+  </form>
+</section>
+{% if files %}
+<table>
+  <thead><tr><th>File</th><th>Size</th><th>Uploaded by</th><th>Uploaded</th><th></th></tr></thead>
+  <tbody>
+  {% for f in files %}
+    <tr data-file-id="{{ f.id }}">
+      <td>{{ f.original_name }}</td><td>{{ (f.size_bytes / 1024)|round(1) }} KB</td>
+      <td>{{ f.uploaded_by_email }}</td><td>{{ f.uploaded_at|et }}</td>
+      <td><a href="{{ url_for('library.download', file_id=f.id) }}">Download</a>
+      {% if me.role == 'admin' %}
+        <form method="post" action="{{ url_for('library.remove', file_id=f.id) }}" class="inline">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button type="submit">Remove</button>
+        </form>
+      {% endif %}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="empty">No files yet.</p>
+{% endif %}
+{% endblock %}
