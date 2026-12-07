@@ -10,9 +10,11 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY feebench ./feebench
 COPY migrations ./migrations
-COPY manage.py wsgi.py ./
-USER app
+COPY manage.py wsgi.py start.sh ./
+RUN chmod 755 /app/start.sh
+# Starts as root ONLY so start.sh can chown the mounted storage volume; start.sh then drops to
+# the unprivileged 'app' user (uid 10001) with setpriv before gunicorn runs.
 EXPOSE 8080
 # Migrations are NOT run automatically on start; Engineer runs `python manage.py migrate`
 # (owner login) as a separate, approved step.
-CMD ["sh", "-c", "exec gunicorn --bind 0.0.0.0:${PORT:-8080} --workers 2 --threads 4 --timeout 120 --forwarded-allow-ips='*' wsgi:app"]
+CMD ["/app/start.sh"]
