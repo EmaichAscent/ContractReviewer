@@ -144,13 +144,35 @@ def _pg_env(url: str) -> tuple[list[str], dict]:
     return args, env
 
 
-def _counts(url: str) -> dict:
+# instance_meta.environment is rewritten to the restore target on purpose, so its
+# row text will not match the backup. Its row count is still compared.
+_HASH_EXCLUDED = frozenset({"instance_meta"})
+
+# The only statement removed before a restore. PostgreSQL 17+ pg_dump emits it;
+# PostgreSQL 16 rejects it. Nothing else is removed.
+_TIMEOUT_SET = "SET transaction_timeout = 0;"
+
+
+def _quoted_table(name: str) -> str:
+    return '"' + name.replace('"', '""') + '"'
+
+
+def _snapshot(url: str) -> dict:
+    """Row count and an order-independent content hash for every public table."""
     eng = _engine(url)
+    counts, hashes = {}, {}
     with eng.connect() as conn:
-        counts = {t: conn.execute(text(f"SELECT count(*) FROM {t}")).scalar()
-                  for t in ("users", "stored_files", "audit_log", "app_settings")}
+        tables = [row[0] for row in conn.execute(text(
+            "SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename"))]
+        for table in tables:
+            ident = _quoted_table(table)
+            counts[table] = conn.execute(text(f"SELECT count(*) FROM {ident}")).scalar()
+            hashes[table] = conn.execute(text(
+                f"""SELECT coalesce(md5(string_agg(md5(row_to_json(t)::text), ''
+                                 ORDER BY md5(row_to_json(t)::text))), md5(''))
+                      FROM {ident} AS t""")).scalar()
     eng.dispose()
-    return counts
+    return {"counts": counts, "hashes": hashes}
 
 
 def backup(owner_url: str, storage_dir: str, out_dir: str) -> dict:
@@ -161,53 +183,97 @@ def backup(owner_url: str, storage_dir: str, out_dir: str) -> dict:
                    check=True, env=env, capture_output=True)
     with tarfile.open(out / "files.tar.gz", "w:gz") as tar:
         tar.add(Path(storage_dir) / "objects", arcname="objects")
+    snap = _snapshot(owner_url)
     eng = _engine(owner_url)
     with eng.connect() as conn:
         files = [dict(r._mapping) for r in conn.execute(text(
             "SELECT id, storage_key, sha256 FROM stored_files ORDER BY id"))]
     eng.dispose()
-    manifest = {"taken_at": datetime.now(timezone.utc).isoformat(), "counts": _counts(owner_url), "files": files}
-    (out / "manifest.json").write_text(json.dumps(manifest, indent=2))
+    manifest = {"taken_at": datetime.now(timezone.utc).isoformat(), "counts": snap["counts"],
+                "hashes": snap["hashes"], "files": files}
+    (out / "manifest.json").write_text(json.dumps(manifest, default=str, indent=2))
     return manifest
 
 
-def restore_stderr_is_harmless(stderr: str) -> bool:
-    """True when pg_restore failed only because a newer pg_dump wrote
-    SET transaction_timeout, which PostgreSQL 16 does not know.
+_EXACT_TIMEOUT_ERROR = 'unrecognized configuration parameter "transaction_timeout"'
+_EXACT_IGNORED_SUMMARY = "pg_restore: warning: errors ignored on restore: 1"
 
-    GitHub-hosted runners ship a newer client than the postgres:16 service.
-    Any other error still fails the restore.
+
+def _is_exact_timeout_error(line: str) -> bool:
+    """The parameter name must end at the closing quote, so a longer name does not match."""
+    start = line.find(_EXACT_TIMEOUT_ERROR)
+    if start < 0:
+        return False
+    end = start + len(_EXACT_TIMEOUT_ERROR)
+    return end == len(line) or not (line[end].isalnum() or line[end] == "_")
+
+
+def _is_timeout_echo(line: str) -> bool:
+    """The caret and the echoed SET that PostgreSQL prints under that one error."""
+    if line.replace(" ", "") == "^":
+        return True
+    if line == "Command was: SET transaction_timeout = 0;":
+        return True
+    if line.startswith("LINE ") and line.partition(": ")[2].rstrip(";") == "SET transaction_timeout = 0":
+        return True
+    return False
+
+
+def restore_stderr_is_harmless(stderr: str) -> bool:
+    """True only for the single error unrecognized configuration parameter "transaction_timeout"
+    together with exactly `errors ignored on restore: 1`.
+
+    Any other error, any other ignored-error count, and any other warning fails.
+    A line that merely mentions transaction_timeout is not this error.
     """
-    saw_skew = False
-    for line in stderr.splitlines():
-        text = line.strip()
-        if not text:
-            continue
-        if "transaction_timeout" in text:
-            saw_skew = True
-            continue
-        if text.startswith("pg_restore: warning:"):
-            continue
-        if "errors ignored on restore" in text:
+    lines = [line.strip() for line in stderr.splitlines() if line.strip()]
+    summaries = [line for line in lines if "errors ignored on restore:" in line]
+    if summaries != [_EXACT_IGNORED_SUMMARY]:
+        return False
+    errors = [line for line in lines if line.startswith("pg_restore: error:") or line.startswith("ERROR:")]
+    if len(errors) != 1 or not _is_exact_timeout_error(errors[0]):
+        return False
+    for line in lines:
+        if line == _EXACT_IGNORED_SUMMARY or line == errors[0] or _is_timeout_echo(line):
             continue
         return False
-    return saw_skew
+    return True
+
+
+def strip_transaction_timeout(sql: str) -> str:
+    """Drop only the exact statement `SET transaction_timeout = 0;`."""
+    kept = []
+    for line in sql.splitlines(keepends=True):
+        if line.strip() == _TIMEOUT_SET:
+            continue
+        kept.append(line)
+    return "".join(kept)
+
+
+def archive_to_sql(dump_path: str) -> str:
+    """Turn a custom-format dump into SQL without connecting to a database."""
+    completed = subprocess.run(
+        ["pg_restore", "--no-owner", "--no-privileges", "-f", "-", str(dump_path)],
+        check=True, capture_output=True)
+    return completed.stdout.decode()
+
+
+def apply_dump_sql(owner_url: str, sql: str) -> None:
+    """Load SQL and stop on the first error. Nothing in the script is ignored."""
+    args, env = _pg_env(owner_url)
+    completed = subprocess.run(
+        ["psql", "-v", "ON_ERROR_STOP=1", "--no-psqlrc", *args],
+        input=sql.encode(), env=env, capture_output=True)
+    if completed.returncode != 0:
+        raise subprocess.CalledProcessError(
+            completed.returncode, completed.args, output=completed.stdout, stderr=completed.stderr)
 
 
 def restore(target_owner_url: str, target_storage_dir: str, backup_dir: str, target_env: str) -> None:
     """Restore a backup into an EMPTY, separate restore-test database and folder."""
     src = Path(backup_dir)
-    args, env = _pg_env(target_owner_url)
-    # No --exit-on-error: a newer pg_dump emits SET transaction_timeout, which
-    # PostgreSQL 16 rejects. The restore must continue past that one statement.
-    completed = subprocess.run(
-        ["pg_restore", "--no-owner", "--no-privileges", *args, str(src / "db.dump")],
-        env=env, capture_output=True)
-    if completed.returncode != 0:
-        stderr = completed.stderr.decode(errors="replace")
-        if not restore_stderr_is_harmless(stderr):
-            raise subprocess.CalledProcessError(
-                completed.returncode, completed.args, output=completed.stdout, stderr=completed.stderr)
+    sql = strip_transaction_timeout(archive_to_sql(src / "db.dump"))
+    apply_dump_sql(target_owner_url, sql)
     eng = _engine(target_owner_url)
     with eng.begin() as conn:
         conn.execute(text("UPDATE instance_meta SET environment=:e WHERE id=1"), {"e": target_env})
@@ -224,8 +290,17 @@ def restore(target_owner_url: str, target_storage_dir: str, backup_dir: str, tar
 
 
 def verify_restore(target_owner_url: str, target_storage_dir: str, backup_dir: str, samples: int = 5) -> dict:
+    """Compare every public table, plus checksums of stored file bytes.
+
+    instance_meta is counted but not hashed: restore rewrites its environment on purpose.
+    """
     manifest = json.loads((Path(backup_dir) / "manifest.json").read_text())
-    counts = _counts(target_owner_url)
+    snap = _snapshot(target_owner_url)
+    backup_counts = manifest["counts"]
+    backup_hashes = manifest.get("hashes") or {}
+    same_tables = set(snap["counts"]) == set(backup_counts) == set(backup_hashes)
+    hashed = sorted(set(backup_hashes) - _HASH_EXCLUDED)
+    hashes_match = same_tables and all(snap["hashes"].get(table) == backup_hashes.get(table) for table in hashed)
     files = manifest["files"]
     picked = random.sample(files, min(samples, len(files)))
     sample_results = []
@@ -233,6 +308,9 @@ def verify_restore(target_owner_url: str, target_storage_dir: str, backup_dir: s
         p = Path(target_storage_dir) / "objects" / f["storage_key"]
         ok = p.exists() and hashlib.sha256(p.read_bytes()).hexdigest() == f["sha256"]
         sample_results.append({"id": f["id"], "ok": ok})
-    return {"counts_match": counts == manifest["counts"], "backup_counts": manifest["counts"],
-            "restored_counts": counts, "samples": sample_results,
+    return {"counts_match": same_tables and snap["counts"] == backup_counts,
+            "hashes_match": hashes_match,
+            "backup_counts": backup_counts, "restored_counts": snap["counts"],
+            "backup_hashes": backup_hashes, "restored_hashes": snap["hashes"],
+            "samples": sample_results,
             "all_samples_ok": bool(sample_results) and all(s["ok"] for s in sample_results)}
