@@ -171,12 +171,43 @@ def backup(owner_url: str, storage_dir: str, out_dir: str) -> dict:
     return manifest
 
 
+def restore_stderr_is_harmless(stderr: str) -> bool:
+    """True when pg_restore failed only because a newer pg_dump wrote
+    SET transaction_timeout, which PostgreSQL 16 does not know.
+
+    GitHub-hosted runners ship a newer client than the postgres:16 service.
+    Any other error still fails the restore.
+    """
+    saw_skew = False
+    for line in stderr.splitlines():
+        text = line.strip()
+        if not text:
+            continue
+        if "transaction_timeout" in text:
+            saw_skew = True
+            continue
+        if text.startswith("pg_restore: warning:"):
+            continue
+        if "errors ignored on restore" in text:
+            continue
+        return False
+    return saw_skew
+
+
 def restore(target_owner_url: str, target_storage_dir: str, backup_dir: str, target_env: str) -> None:
     """Restore a backup into an EMPTY, separate restore-test database and folder."""
     src = Path(backup_dir)
     args, env = _pg_env(target_owner_url)
-    subprocess.run(["pg_restore", "--no-owner", "--no-privileges", "--exit-on-error", *args,
-                    str(src / "db.dump")], check=True, env=env, capture_output=True)
+    # No --exit-on-error: a newer pg_dump emits SET transaction_timeout, which
+    # PostgreSQL 16 rejects. The restore must continue past that one statement.
+    completed = subprocess.run(
+        ["pg_restore", "--no-owner", "--no-privileges", *args, str(src / "db.dump")],
+        env=env, capture_output=True)
+    if completed.returncode != 0:
+        stderr = completed.stderr.decode(errors="replace")
+        if not restore_stderr_is_harmless(stderr):
+            raise subprocess.CalledProcessError(
+                completed.returncode, completed.args, output=completed.stdout, stderr=completed.stderr)
     eng = _engine(target_owner_url)
     with eng.begin() as conn:
         conn.execute(text("UPDATE instance_meta SET environment=:e WHERE id=1"), {"e": target_env})

@@ -119,6 +119,16 @@ def test_us001_ac4_stored_file_is_never_served_to_someone_not_signed_in(app, rev
     assert reviewer_client.get(f"/files/{fid}/download").data == secret_bytes
 
 
+def test_restore_ignores_only_a_newer_clients_transaction_timeout_setting():
+    harmless = """pg_restore: error: could not execute query: ERROR:  unrecognized configuration parameter "transaction_timeout"
+Command was: SET transaction_timeout = 0;
+pg_restore: warning: errors ignored on restore: 1
+"""
+    assert ops.restore_stderr_is_harmless(harmless)
+    assert not ops.restore_stderr_is_harmless(harmless + "pg_restore: error: could not execute query: ERROR: relation \"stored_files\" already exists\n")
+    assert not ops.restore_stderr_is_harmless("")
+
+
 def test_us001_ac5_backup_restores_into_a_separate_database_with_matching_counts_and_files(tmp_path):
     prod_url = create_database("cli_fb_test_production_b", "production")
     prd = build_app("cli_fb_test_production_b", "production", tmp_path / "prd5")
