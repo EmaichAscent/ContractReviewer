@@ -34,9 +34,9 @@ END $$;
 REVOKE ALL ON ALL TABLES IN SCHEMA public FROM PUBLIC;
 GRANT USAGE ON SCHEMA public TO cli_fb_app;
 GRANT SELECT ON instance_meta TO cli_fb_app;
-GRANT SELECT, INSERT, UPDATE ON users, user_sessions, set_password_links, app_settings, stored_files TO cli_fb_app;
+GRANT SELECT, INSERT, UPDATE ON users, user_sessions, set_password_links, app_settings, stored_files, clients TO cli_fb_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON login_throttle TO cli_fb_app;
-GRANT SELECT, INSERT ON audit_log TO cli_fb_app;
+GRANT SELECT, INSERT ON audit_log, age_flag_runs TO cli_fb_app;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO cli_fb_app;
 """
 
@@ -107,6 +107,27 @@ def seed_admin(owner_url: str, email: str, name: str, password: str) -> bool:
                          actor_email="system:setup",
                          new={"email": email.strip(), "display_name": name.strip(), "role": "admin", "status": "active"})
             return True
+    finally:
+        eng.dispose()
+
+
+def recalculate_age_flags(owner_url: str, as_of=None) -> int:
+    """Run the monthly older-than-5-years refresh once.
+
+    Schedule (not installed anywhere): 00:05 ET on the 1st. Andrea, Dec 15, 2026:
+    monthly, not nightly. This function does not register a scheduler and does
+    not change Railway or any environment variable.
+    """
+    from datetime import datetime, timezone
+
+    from .records import AgeFlagJob
+
+    moment = as_of or datetime.now(timezone.utc)
+    eng = _engine(owner_url)
+    try:
+        with eng.begin() as conn:
+            result = AgeFlagJob.run(conn, moment)
+        return len(result["newly_flagged"])
     finally:
         eng.dispose()
 

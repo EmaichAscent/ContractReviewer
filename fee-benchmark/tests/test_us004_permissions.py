@@ -34,7 +34,7 @@ def test_us004_ac3_admin_gets_200_on_the_same_addresses(admin_client):
     fid = admin_client.get("/api/files").get_json()["files"][0]["id"]
     for path in ("/admin/audit", "/admin/fee-types", "/admin/suggestions", "/admin/users", "/api/users"):
         assert admin_client.get(path).status_code == 200, path
-    assert admin_client.post(f"/files/{fid}/remove").status_code == 200
+    assert admin_client.post(f"/files/{fid}/remove", data={"reason": "Made-up test removal"}).status_code == 200
     assert admin_client.get("/api/files").get_json()["files"] == []
 
 

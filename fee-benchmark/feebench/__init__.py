@@ -26,7 +26,10 @@ def create_app(settings: Settings | None = None, extra_blueprints=(), **config_o
         SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SECURE=settings.force_https,
         SESSION_COOKIE_SAMESITE="Lax",
-        MAX_CONTENT_LENGTH=settings.max_upload_mb * 1024 * 1024,
+        # One file may be exactly max_upload_mb; the extra megabyte is multipart overhead
+        # so a file at the limit still reaches the view. The view refuses anything larger
+        # with "File is larger than N MB". Each library upload is its own request.
+        MAX_CONTENT_LENGTH=(settings.max_upload_mb * 1024 * 1024) + (1024 * 1024),
         WTF_CSRF_TIME_LIMIT=None,
         PREFERRED_URL_SCHEME="https" if settings.force_https else "http",
     )
@@ -45,9 +48,10 @@ def create_app(settings: Settings | None = None, extra_blueprints=(), **config_o
     access.install(app)
     csrf.init_app(app)
 
-    from .views import admin_stubs, audit_views, auth_views, health, library, users
+    from .views import admin_stubs, audit_views, auth_views, clients, health, library, users
 
-    for bp in (auth_views.bp, library.bp, users.bp, audit_views.bp, admin_stubs.bp, health.bp, *extra_blueprints):
+    for bp in (auth_views.bp, library.bp, clients.bp, users.bp, audit_views.bp, admin_stubs.bp, health.bp,
+               *extra_blueprints):
         app.register_blueprint(bp)
 
     app.config["ROLE_TABLE"] = access.role_table(app)
@@ -72,8 +76,10 @@ def create_app(settings: Settings | None = None, extra_blueprints=(), **config_o
         resp.headers["X-Content-Type-Options"] = "nosniff"
         resp.headers["X-Frame-Options"] = "DENY"
         resp.headers["Referrer-Policy"] = "no-referrer"  # keeps one-time links out of Referer headers
+        # script-src 'self' is the library upload script only (drag-and-drop, one request per file).
+        # No inline script and no third-party script.
         resp.headers["Content-Security-Policy"] = (
-            "default-src 'self'; style-src 'self'; script-src 'none'; frame-ancestors 'none'; form-action 'self'")
+            "default-src 'self'; style-src 'self'; script-src 'self'; frame-ancestors 'none'; form-action 'self'")
         if settings.force_https:
             resp.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
         return resp
@@ -100,7 +106,7 @@ def create_app(settings: Settings | None = None, extra_blueprints=(), **config_o
     @app.errorhandler(413)
     def too_large(exc):
         return render_template("message.html", title="File too large",
-                               message=f"Files must be {settings.max_upload_mb} MB or smaller."), 413
+                               message=f"File is larger than {settings.max_upload_mb} MB"), 413
 
     return app
 

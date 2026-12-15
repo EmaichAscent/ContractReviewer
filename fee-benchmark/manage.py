@@ -6,6 +6,8 @@
   python manage.py seed-admin              # needs MIGRATION_DATABASE_URL, INITIAL_ADMIN_EMAIL, INITIAL_ADMIN_NAME, INITIAL_ADMIN_PASSWORD
   python manage.py backup OUT_DIR          # needs MIGRATION_DATABASE_URL, STORAGE_DIR
   python manage.py restore-test BACKUP_DIR # needs RESTORE_DATABASE_URL, RESTORE_STORAGE_DIR (empty, separate)
+  python manage.py recalculate-age-flags   # monthly older-than-5-years refresh. Schedule: 00:05 ET on the 1st.
+                                           # Not installed on Railway. Run it only when that schedule is approved.
 """
 import json
 import os
@@ -41,6 +43,12 @@ def main(argv):
     elif cmd == "restore-test":
         ops.restore(need("RESTORE_DATABASE_URL"), need("RESTORE_STORAGE_DIR"), argv[2], "restore-test")
         print(json.dumps(ops.verify_restore(need("RESTORE_DATABASE_URL"), need("RESTORE_STORAGE_DIR"), argv[2]), indent=2))
+    elif cmd == "recalculate-age-flags":
+        # Schedule definition only. This does not register a cron job or change Railway.
+        from feebench.records import AgeFlagJob
+        count = ops.recalculate_age_flags(need("MIGRATION_DATABASE_URL"))
+        print(f"Schedule: {AgeFlagJob.SCHEDULE}. Not installed on Railway.")
+        print(f"Newly flagged: {count}")
     else:
         sys.exit(__doc__)
 

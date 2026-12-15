@@ -2,32 +2,141 @@
 {% block title %}Library{% endblock %}
 {% block content %}
 <h1>Library</h1>
-<section class="card">
-  <form method="post" action="{{ url_for('library.upload') }}" enctype="multipart/form-data" class="inline">
+<section class="card" id="upload-form-card">
+  <h2>Upload</h2>
+  <form id="upload-form" method="post" action="{{ url_for('library.upload') }}" enctype="multipart/form-data" data-api="{{ url_for('library.upload_api') }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-    <input type="file" name="file" accept=".pdf,.doc,.docx,.xlsx" required>
+    <div id="dropzone">
+      <p>Drop files here or choose files. PDF, .docx, .doc or .xlsx. Up to 50 files, 50 MB each.</p>
+      <input id="file-input" type="file" name="file" accept=".pdf,.doc,.docx,.xlsx" multiple>
+    </div>
     <button type="submit">Upload</button>
   </form>
+  <div id="upload-results" hidden>
+    <p id="upload-summary"></p>
+    <table>
+      <thead><tr><th>File</th><th>Result</th></tr></thead>
+      <tbody></tbody>
+    </table>
+  </div>
 </section>
-{% if files %}
+
+<form method="get" class="filters" action="{{ url_for('library.library') }}">
+  <label>Search <input type="search" name="q" value="{{ page.filters.q }}" aria-label="Search by file name"></label>
+  <label>Classification
+    <select name="classification" id="filter-classification">
+      <option value="">All</option>
+      <option value="unclassified"{% if page.filters.classification == 'unclassified' %} selected{% endif %}>{{ unclassified }}</option>
+      {% for value, label in classifications %}
+      <option value="{{ value }}"{% if page.filters.classification == value %} selected{% endif %}>{{ label }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <label>Status
+    <select name="status" id="filter-status">
+      <option value="uploaded"{% if page.filters.status == 'uploaded' %} selected{% endif %}>Uploaded</option>
+      <option value="removed"{% if page.filters.status == 'removed' %} selected{% endif %}>Removed</option>
+    </select>
+  </label>
+  <label>State
+    <select name="state" id="filter-state">
+      <option value="">All</option>
+      {% for code, name in states %}
+      <option value="{{ code }}"{% if page.filters.state == code %} selected{% endif %}>{{ code }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <label>Older than 5 years
+    <select name="older" id="filter-older">
+      <option value="">All</option>
+      <option value="older"{% if page.filters.older == 'older' %} selected{% endif %}>Older than 5 years</option>
+      <option value="no"{% if page.filters.older == 'no' %} selected{% endif %}>No</option>
+      <option value="unknown"{% if page.filters.older == 'unknown' %} selected{% endif %}>Date unknown</option>
+    </select>
+  </label>
+  <label>Client
+    <select name="client" id="filter-client">
+      <option value="">All</option>
+      {% for client in clients %}
+      <option value="{{ client.id }}"{% if page.filters.client == client.id|string %} selected{% endif %}>{{ client.name }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <label>Needs date <input type="checkbox" name="needs_date" value="1"{% if page.filters.needs_date %} checked{% endif %}></label>
+  <button type="submit">Filter</button>
+</form>
+<p class="count"><span id="match-count">{{ page.total }}</span> {{ 'file' if page.total == 1 else 'files' }}</p>
+
+{% if page.filters.status != 'removed' %}
+<form id="bulk-classify" method="post" action="{{ url_for('library.classify_many') }}" class="inline">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <label>Set classification
+    <select name="classification" id="classification-choices">
+      {% for value, label in classifications %}
+      <option value="{{ value }}">{{ label }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <button type="submit">Apply to selected</button>
+</form>
+{% endif %}
+
+{% if page.rows %}
 <table>
-  <thead><tr><th>File</th><th>Size</th><th>Uploaded by</th><th>Uploaded</th><th></th></tr></thead>
+  <thead>
+    <tr>
+      <th></th>
+      <th>File name</th>
+      <th>Classification</th>
+      <th>Client tag</th>
+      <th>State</th>
+      <th>City</th>
+      <th>Contract date</th>
+      <th>Older-than-5-years flag</th>
+      <th>Status</th>
+    </tr>
+  </thead>
   <tbody>
-  {% for f in files %}
-    <tr data-file-id="{{ f.id }}">
-      <td>{{ f.original_name }}</td><td>{{ (f.size_bytes / 1024)|round(1) }} KB</td>
-      <td>{{ f.uploaded_by_email }}</td><td>{{ f.uploaded_at|et }}</td>
-      <td><a href="{{ url_for('library.download', file_id=f.id) }}">Download</a>
-      {% if me.role == 'admin' %}
-        <form method="post" action="{{ url_for('library.remove', file_id=f.id) }}" class="inline">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button type="submit">Remove</button>
+  {% for row in page.rows %}
+    <tr data-file-id="{{ row.id }}" class="{{ 'attached' if row.indent else 'package' }}" data-indent="{{ '1' if row.indent else '0' }}">
+      <td>{% if page.filters.status != 'removed' %}<input form="bulk-classify" type="checkbox" name="file_id" value="{{ row.id }}" aria-label="Select {{ row.original_name }}">{% endif %}</td>
+      <td class="name">
+        <a class="file-link" href="{{ url_for('library.detail', file_id=row.id) }}">{{ row.original_name }}</a>
+        {% if row.role_label %}<span class="role">{{ row.role_label }}</span>{% endif %}
+        {% if row.needs_client %}<span class="location-note">Set a client to add location</span>{% endif %}
+      </td>
+      <td class="classification">{{ row.classification_label }}
+        {% if row.not_counted %}<span class="not-counted">Not counted</span>{% endif %}
+        {% if row.counts_as_agreement %}<span class="counts">Counts as 1 agreement</span>{% endif %}
+      </td>
+      <td class="client">{{ row.client_name }}</td>
+      <td class="state"><span class="state-value">{{ row.state }}</span></td>
+      <td class="city"><span class="city-value">{{ row.city }}</span></td>
+      <td class="contract">{{ row.contract_label }}{% if row.year_only %} <span class="year-only">Year only</span>{% endif %}</td>
+      <td class="age">{{ row.age_label }}</td>
+      <td class="status">{{ row.status }}
+        {% if me.role == 'admin' and row.removed %}
+        <form method="post" action="{{ url_for('library.restore', file_id=row.id) }}" class="inline">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button type="submit">Restore</button>
         </form>
-      {% endif %}</td>
+        {% endif %}
+      </td>
     </tr>
   {% endfor %}
   </tbody>
 </table>
+{% if page.pages > 1 %}
+<nav class="pager">
+  {% if page.page > 1 %}<a href="{{ page_url(page.page - 1) }}">Previous</a>{% endif %}
+  <span>Page {{ page.page }} of {{ page.pages }}</span>
+  {% if page.page < page.pages %}<a href="{{ page_url(page.page + 1) }}">Next</a>{% endif %}
+</nav>
+{% endif %}
+{% elif not page.filtered %}
+<p class="empty">No files yet. Upload files to begin.</p>
 {% else %}
-<p class="empty">No files yet.</p>
+<p class="empty">No files match.</p>
 {% endif %}
 {% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='upload.js') }}"></script>{% endblock %}

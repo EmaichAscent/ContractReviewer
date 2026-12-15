@@ -25,10 +25,19 @@ Signed out: `/api/*` returns 401; `/files/*` returns 401 with the sign-in page; 
 | `/admin/users/<int:user_id>/link` | POST | admin |
 | `/admin/users/<int:user_id>/reactivate` | POST | admin |
 | `/admin/users/<int:user_id>/role` | POST | admin |
-| `/api/files` | GET | staff |
+| `/admin/clients/<int:client_id>` | GET, POST | admin |
+| `/api/files` | GET, POST | staff |
 | `/api/users` | GET | admin |
+| `/files/<int:file_id>` | GET | staff |
+| `/files/<int:file_id>/attach` | POST | staff |
+| `/files/<int:file_id>/classification` | POST | staff |
+| `/files/<int:file_id>/client` | POST | staff |
+| `/files/<int:file_id>/contract-date` | POST | staff |
+| `/files/<int:file_id>/detach` | POST | staff |
 | `/files/<int:file_id>/download` | GET | staff |
 | `/files/<int:file_id>/remove` | POST | admin |
+| `/files/<int:file_id>/restore` | POST | admin |
+| `/files/classify` | POST | staff |
 | `/files/upload` | POST | staff |
 | `/healthz` | GET | public |
 | `/library` | GET | staff |

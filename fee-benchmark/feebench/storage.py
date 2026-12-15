@@ -36,6 +36,7 @@ def prepare(storage_dir: str, app_env: str) -> Path:
     else:
         marker.write_text(app_env + "\n")
     (root / "objects").mkdir(exist_ok=True)
+    (root / "incoming").mkdir(exist_ok=True)  # uploads land here until they pass every check
     return root
 
 
@@ -70,3 +71,80 @@ def delete_object(root: Path, key: str) -> None:
     p = _path(root, key)
     if p.exists():
         p.unlink()
+
+
+class WriteResult:
+    def __init__(self, key: str | None = None, size: int = 0, sha256: str = "", error: str | None = None):
+        self.key, self.size, self.sha256, self.error = key, size, sha256, error
+
+
+class ObjectStore:
+    """Bytes for one upload. A file stays in incoming/ until every check passes,
+    then moves to objects/. A refused or interrupted upload leaves nothing behind."""
+
+    @staticmethod
+    def _ok_key(key: str | None) -> bool:
+        return bool(key) and len(key) == 32 and key.isalnum() and not key.startswith(".")
+
+    @staticmethod
+    def write(root: Path, stream, max_bytes: int) -> WriteResult:
+        key = uuid.uuid4().hex
+        incoming = root / "incoming"
+        incoming.mkdir(exist_ok=True)
+        path = incoming / key
+        digest = hashlib.sha256()
+        size = 0
+        try:
+            with open(path, "wb") as out:
+                try:
+                    os.chmod(path, 0o600)
+                except PermissionError:
+                    pass
+                while True:
+                    try:
+                        chunk = stream.read(1024 * 1024)
+                    except Exception:
+                        path.unlink(missing_ok=True)
+                        return WriteResult(error="interrupted")
+                    if not chunk:
+                        break
+                    if size + len(chunk) > max_bytes:
+                        path.unlink(missing_ok=True)
+                        return WriteResult(error="too_large", size=size + len(chunk))
+                    digest.update(chunk)
+                    size += len(chunk)
+                    out.write(chunk)
+        except Exception:
+            if path.exists():
+                path.unlink()
+            return WriteResult(error="interrupted")
+        if size == 0:
+            path.unlink(missing_ok=True)
+            return WriteResult(error="empty")
+        return WriteResult(key=key, size=size, sha256=digest.hexdigest())
+
+    @staticmethod
+    def publish(root: Path, key: str) -> None:
+        if not ObjectStore._ok_key(key):
+            raise ValueError("bad storage key")
+        dest = root / "objects" / key
+        os.replace(root / "incoming" / key, dest)
+        try:
+            os.chmod(dest, 0o600)
+        except PermissionError:
+            pass
+
+    @staticmethod
+    def discard(root: Path, key: str | None) -> None:
+        if not ObjectStore._ok_key(key):
+            return
+        for folder in ("incoming", "objects"):
+            path = root / folder / key
+            if path.exists():
+                path.unlink()
+
+    @staticmethod
+    def incoming_path(root: Path, key: str) -> Path:
+        if not ObjectStore._ok_key(key):
+            raise ValueError("bad storage key")
+        return root / "incoming" / key

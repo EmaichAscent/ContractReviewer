@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}Upload results{% endblock %}
+{% block content %}
+<h1>Upload results</h1>
+<p id="upload-summary">{{ summary }}</p>
+<table>
+  <thead><tr><th>File</th><th>Result</th></tr></thead>
+  <tbody>
+  {% for row in results %}
+    <tr data-outcome="{{ row.outcome }}"{% if row.file_id %} data-file-id="{{ row.file_id }}"{% endif %}>
+      <td>{{ row.name }}</td>
+      <td>
+        {% if row.duplicate_of_url %}
+        Duplicate of <a href="{{ row.duplicate_of_url }}">{{ row.duplicate_of_name }}</a>, uploaded {{ row.duplicate_uploaded }}
+        {% else %}
+        {{ row.message }}
+        {% endif %}
+      </td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+<p><a href="{{ url_for('library.library') }}">Back to library</a></p>
+{% endblock %}

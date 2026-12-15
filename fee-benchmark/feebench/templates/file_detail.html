@@ -1,0 +1,185 @@
+{% extends "base.html" %}
+{% block title %}File{% endblock %}
+{% block content %}
+<p><a href="{{ url_for('library.library') }}">Back to library</a></p>
+<h1>File</h1>
+<section class="card">
+  <p class="filename">{{ item.original_name }}</p>
+  <dl class="meta">
+    <dt>File name</dt><dd>{{ item.original_name }}</dd>
+    <dt>Size</dt><dd>{{ item.size_bytes }} bytes</dd>
+    <dt>Uploaded by</dt><dd>{{ item.uploaded_by_email }}</dd>
+    <dt>Uploaded</dt><dd>{{ item.uploaded_at|et }}</dd>
+    <dt>SHA-256</dt><dd class="sha">{{ item.sha256 }}</dd>
+    <dt>Classification</dt><dd class="classification">{{ item.classification_label }}
+      {% if item.not_counted %}<span class="not-counted">Not counted</span>{% endif %}
+      {% if item.counts_as_agreement %}<span class="counts">Counts as 1 agreement</span>{% endif %}
+    </dd>
+    <dt>Client tag</dt><dd class="client">{{ item.client_name }} <span class="confidential">Confidential</span>
+      {% if me.role == 'admin' and item.client_id %}<a href="{{ url_for('clients.client_page', client_id=item.client_id) }}">Edit client</a>{% endif %}
+    </dd>
+    <dt>State</dt><dd class="state"><span class="state-value">{{ item.state }}</span></dd>
+    <dt>City</dt><dd class="city"><span class="city-value">{{ item.city }}</span></dd>
+    <dt>Contract date</dt><dd class="contract">{{ item.contract_label }}{% if item.year_only %} <span class="year-only">Year only</span>{% endif %}{% if item.date_type_label %} <span class="date-type">{{ item.date_type_label }}</span>{% endif %}</dd>
+    <dt>Older-than-5-years flag</dt><dd class="age">{{ item.age_label }}</dd>
+    <dt>Status</dt><dd class="status">{{ item.status }}</dd>
+    <dt>Package</dt>
+    <dd class="package">
+      {% if item.is_attachment %}
+        Attached to <a href="{{ url_for('library.detail', file_id=item.attached_to) }}">{{ item.parent_name }}</a>
+        as <span class="role">{{ item.role_label }}</span>.
+      {% elif item.attachments %}
+        Main agreement. {{ item.attachments|length }} attached file{{ '' if item.attachments|length == 1 else 's' }}.
+      {% else %}
+        This file is its own package.
+      {% endif %}
+    </dd>
+  </dl>
+  {% if item.needs_client %}<p class="location-note">Set a client to add location</p>{% endif %}
+  {% if item.show_download %}
+  <p><a class="button" href="{{ url_for('library.download', file_id=item.id) }}">Download original</a></p>
+  {% endif %}
+</section>
+
+{% if item.attachments %}
+<section class="card">
+  <h2>Attached files</h2>
+  <ul>
+    {% for child in item.attachments %}
+    <li><a href="{{ url_for('library.detail', file_id=child.id) }}">{{ child.original_name }}</a> <span class="role">{{ child.role_label }}</span></li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+
+{% if item.show_classify %}
+<section class="card">
+  <h2>Classification</h2>
+  <form method="post" action="{{ url_for('library.classify_one', file_id=item.id) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label>Classification
+      <select name="classification" id="file-classification">
+        {% for value, label in classifications %}
+        <option value="{{ value }}"{% if item.classification == value %} selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <button type="submit">Save classification</button>
+  </form>
+</section>
+{% endif %}
+
+{% if item.show_attach %}
+<section class="card">
+  <h2>Attach to agreement</h2>
+  <form method="post" action="{{ url_for('library.attach', file_id=item.id) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label>Agreement
+      <select name="main_id">
+        <option value="">Choose an agreement</option>
+        {% for agreement in agreements %}
+        <option value="{{ agreement.id }}">{{ agreement.original_name }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>Role
+      <select name="role" id="package-roles">
+        {% for value, label in roles %}
+        <option value="{{ value }}">{{ label }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <button type="submit">Attach</button>
+  </form>
+</section>
+{% endif %}
+
+{% if item.show_detach %}
+<section class="card">
+  <h2>Detach</h2>
+  <form method="post" action="{{ url_for('library.detach', file_id=item.id) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <button type="submit">Detach</button>
+  </form>
+</section>
+{% endif %}
+
+{% if item.show_client_form %}
+<section class="card">
+  <h2>Client <span class="confidential">Confidential</span></h2>
+  <form method="post" action="{{ url_for('library.set_client', file_id=item.id) }}" autocomplete="off">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label>Client
+      <select name="client_id" id="client-id">
+        <option value="">New client</option>
+        {% for client in clients %}
+        <option value="{{ client.id }}"{% if item.client_id == client.id %} selected{% endif %}>{{ client.name }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>New client name <input name="new_name" maxlength="100" autocomplete="off"></label>
+    <label>New client city <input name="new_city" maxlength="100" autocomplete="off"></label>
+    <label>New client state
+      <select name="new_state" id="client-state">
+        <option value="">Select a state</option>
+        {% for code, name in states %}
+        <option value="{{ code }}">{{ code }} — {{ name }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <button type="submit">Save client</button>
+  </form>
+</section>
+{% elif item.is_attachment %}
+<section class="card">
+  <h2>Client <span class="confidential">Confidential</span></h2>
+  <p>An attached file uses the agreement client, state, city and contract date.</p>
+</section>
+{% endif %}
+
+{% if item.show_date_form %}
+<section class="card">
+  <h2>Contract date</h2>
+  <form method="post" action="{{ url_for('library.set_contract_date', file_id=item.id) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label>Date type
+      <select name="date_type" id="date-type">
+        <option value="effective"{% if item.date_type == 'effective' %} selected{% endif %}>Effective date</option>
+        <option value="signing"{% if item.date_type == 'signing' %} selected{% endif %}>Signing date</option>
+        <option value="other"{% if item.date_type == 'other' %} selected{% endif %}>Other</option>
+      </select>
+    </label>
+    <label>Full date or year only
+      <select name="precision" id="date-precision">
+        <option value="full"{% if not item.year_only %} selected{% endif %}>Full date</option>
+        <option value="year"{% if item.year_only %} selected{% endif %}>Year only</option>
+      </select>
+    </label>
+    <label>Date <input type="date" name="contract_date"></label>
+    <label>Year <input name="contract_year" inputmode="numeric" maxlength="4"></label>
+    <button type="submit">Save date</button>
+  </form>
+</section>
+{% endif %}
+
+{% if me.role == 'admin' and item.show_remove %}
+<section class="card" id="remove">
+  <h2>Remove</h2>
+  <form method="post" action="{{ url_for('library.remove', file_id=item.id) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label>Reason <input name="reason" required></label>
+    <button type="submit">Remove</button>
+  </form>
+</section>
+{% endif %}
+
+{% if me.role == 'admin' and item.show_restore %}
+<section class="card">
+  <h2>Restore</h2>
+  <form method="post" action="{{ url_for('library.restore', file_id=item.id) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <button type="submit">Restore</button>
+  </form>
+</section>
+{% endif %}
+{% endblock %}

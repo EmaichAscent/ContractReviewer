@@ -50,3 +50,106 @@ Run: `python -m pytest -v` against local PostgreSQL 17, Dec 6, 2026. 52 tests, 5
 | CLI-US-006 | AC6 | Pass | `test_us006_ac6_no_edit_or_delete_controls_exist` |
 
 Extra hardening tests: `test_security_extras.py` (CSRF on every form, no off-site redirect after sign-in, security headers), `test_us002_passwords_stored_only_as_salted_hash`.
+
+# Release 0B acceptance criteria results (local, made-up data)
+
+Run: `python -m pytest -q` from `fee-benchmark/` against local PostgreSQL 16, Dec 15, 2026.
+138 passed, 0 failed. That count includes every Release 0A test. Nothing was deployed.
+
+Andrea, Dec 15, 2026 (5:59 PM ET): the older-than-5-years flag refreshes monthly, not nightly.
+TC-017-5 is the monthly job at 00:05 ET on the 1st. The command is `manage.py recalculate-age-flags`.
+It is not scheduled on Railway.
+
+TC-016-5, TC-017-6, and TC-021-5 are deferred to Release 1C. They are not counted as passes.
+
+A duplicate (CLI-US-010) counts as refused in the batch summary "N stored, M refused", and its row says "Duplicate of ...".
+
+| Story | TC | Result | Test |
+|---|---|---|---|
+| CLI-US-008 | TC-008-1 | Pass | `test_tc_008_1_one_pdf_is_stored_and_shows_uploaded` |
+| CLI-US-008 | TC-008-2 | Pass | `test_tc_008_2_twenty_five_mixed_files_each_get_a_result_row` |
+| CLI-US-008 | TC-008-3 | Pass | `test_tc_008_3_wrong_types_are_refused_and_the_rest_of_the_batch_is_stored` |
+| CLI-US-008 | TC-008-4 | Pass | `test_tc_008_4_a_file_over_50_mb_is_refused` |
+| CLI-US-008 | TC-008-5 | Pass | `test_tc_008_5_exe_renamed_to_pdf_is_refused` |
+| CLI-US-008 | TC-008-6 | Pass | `test_tc_008_6_an_empty_file_is_refused` |
+| CLI-US-008 | TC-008-7 | Pass | `test_tc_008_7_stored_bytes_match_the_source_and_the_checksum_is_saved` |
+| CLI-US-008 | TC-008-8 | Pass | `test_tc_008_8_a_dropped_upload_leaves_no_file_and_says_try_again` |
+| CLI-US-008 | TC-008-9 | Pass | `test_tc_008_9_upload_requires_sign_in_and_both_roles_can_upload` |
+| CLI-US-008 | TC-008-10 | Pass | `test_tc_008_10_detail_shows_name_size_uploader_and_time_and_an_audit_entry` |
+| CLI-US-009 | TC-009-1 | Pass | `test_tc_009_1_first_50_of_135_files_newest_first` |
+| CLI-US-009 | TC-009-2 | Pass | `test_tc_009_2_search_matches_file_name_without_case` |
+| CLI-US-009 | TC-009-3 | Pass | `test_tc_009_3_filters_for_classification_status_state_and_age_flag` |
+| CLI-US-009 | TC-009-4 | Pass | `test_tc_009_4_detail_shows_the_row_fields_the_package_and_download` |
+| CLI-US-009 | TC-009-5 | Pass | `test_tc_009_5_download_matches_the_stored_checksum_and_is_audited` |
+| CLI-US-009 | TC-009-6 | Pass | `test_tc_009_6_empty_library_invites_an_upload` |
+| CLI-US-009 | TC-009-7 | Pass | `test_tc_009_7_a_missing_file_is_404` |
+| CLI-US-009 | TC-009-8 | Pass | `test_tc_009_8_download_without_a_session_is_401` |
+| CLI-US-010 | TC-010-1 | Pass | `test_tc_010_1_same_bytes_and_a_different_name_are_refused_with_a_link` |
+| CLI-US-010 | TC-010-2 | Pass | `test_tc_010_2_same_name_and_different_bytes_are_stored` |
+| CLI-US-010 | TC-010-3 | Pass | `test_tc_010_3_the_second_copy_in_a_batch_is_a_duplicate_of_the_first` |
+| CLI-US-010 | TC-010-4 | Pass | `test_tc_010_4_a_removed_file_does_not_block_uploading_the_same_bytes` |
+| CLI-US-010 | TC-010-5 | Pass | `test_tc_010_5_a_refused_duplicate_is_in_the_audit_log` |
+| CLI-US-010 | TC-010-6 | Pass | `test_tc_010_6_a_reviewer_gets_the_same_duplicate_result_as_an_admin` |
+| CLI-US-011 | TC-011-1 | Pass | `test_tc_011_1_a_new_file_is_unclassified_and_not_counted` |
+| CLI-US-011 | TC-011-2 | Pass | `test_tc_011_2_choosing_agreement_saves_and_is_audited` |
+| CLI-US-011 | TC-011-3 | Pass | `test_tc_011_3_the_classification_list_has_exactly_eight_choices` |
+| CLI-US-011 | TC-011-4 | Pass | `test_tc_011_4_a_value_outside_the_list_is_refused` |
+| CLI-US-011 | TC-011-5 | Pass | `test_tc_011_5_changing_the_main_file_warns_that_attachments_stop_counting` |
+| CLI-US-011 | TC-011-6 | Pass | `test_tc_011_6_one_classification_applies_to_the_selection_with_one_audit_each` |
+| CLI-US-011 | TC-011-7 | Pass | `test_tc_011_7_anything_other_than_agreement_shows_not_counted` |
+| CLI-US-011 | TC-011-8 | Pass | `test_tc_011_8_a_reviewer_and_an_admin_can_each_classify` |
+| CLI-US-012 | TC-012-1 | Pass | `test_tc_012_1_an_exhibit_shows_under_its_agreement_and_the_package_counts_as_one` |
+| CLI-US-012 | TC-012-2 | Pass | `test_tc_012_2_the_role_list_has_exactly_four_choices` |
+| CLI-US-012 | TC-012-3 | Pass | `test_tc_012_3_a_file_that_is_not_an_agreement_cannot_be_attached` |
+| CLI-US-012 | TC-012-4 | Pass | `test_tc_012_4_a_file_cannot_be_attached_to_two_agreements` |
+| CLI-US-012 | TC-012-5 | Pass | `test_tc_012_5_an_attached_file_cannot_have_its_own_attachments` |
+| CLI-US-012 | TC-012-6 | Pass | `test_tc_012_6_a_file_cannot_be_attached_to_itself` |
+| CLI-US-012 | TC-012-7 | Pass | `test_tc_012_7_detach_makes_the_file_its_own_package_and_is_audited` |
+| CLI-US-012 | TC-012-8 | Pass | `test_tc_012_8_an_attached_file_shows_the_main_files_client_and_date_and_cannot_differ` |
+| CLI-US-012 | TC-012-9 | Pass | `test_tc_012_9_a_reviewer_and_an_admin_can_attach_and_detach` |
+| CLI-US-013 | TC-013-1 | Pass | `test_tc_013_1_pick_an_existing_client_or_add_one_with_city_and_state` |
+| CLI-US-013 | TC-013-2 | Pass | `test_tc_013_2_a_different_case_and_a_trailing_space_match_the_existing_client` |
+| CLI-US-013 | TC-013-3 | Pass | `test_tc_013_3_empty_long_or_incomplete_clients_are_refused` |
+| CLI-US-013 | TC-013-4 | Pass | `test_tc_013_4_an_attached_file_shows_the_same_client_city_and_state` |
+| CLI-US-013 | TC-013-5 | Pass | `test_tc_013_5_client_names_stay_out_of_addresses_titles_and_browser_storage` |
+| CLI-US-013 | TC-013-6 | Pass | `test_tc_013_6_only_an_admin_can_rename_or_change_a_client_address` |
+| CLI-US-013 | TC-013-7 | Pass | `test_tc_013_7_the_library_can_be_filtered_by_client` |
+| CLI-US-013 | TC-013-8 | Pass | `test_tc_013_8_changing_a_clients_city_or_state_updates_every_tagged_package` |
+| CLI-US-014 | TC-014-1 | Pass | `test_tc_014_1_a_package_shows_the_clients_state_and_city` |
+| CLI-US-014 | TC-014-2 | Pass | `test_tc_014_2_a_package_with_no_client_has_a_blank_location` |
+| CLI-US-014 | TC-014-3 | Pass | `test_tc_014_3_an_address_change_shows_on_every_package_for_that_client` |
+| CLI-US-014 | TC-014-4 | Pass | `test_tc_014_4_moving_a_package_to_another_client_shows_the_new_location` |
+| CLI-US-014 | TC-014-5 | Pass | `test_tc_014_5_an_attached_file_shows_the_main_files_location` |
+| CLI-US-014 | TC-014-6 | Pass | `test_tc_014_6_the_library_filters_by_the_clients_state` |
+| CLI-US-014 | TC-014-7 | Pass | `test_tc_014_7_a_package_has_no_location_field_and_the_location_address_is_404` |
+| CLI-US-014 | TC-014-8 | Pass | `test_tc_014_8_a_reviewer_and_an_admin_can_filter_the_library_by_state` |
+| CLI-US-015 | TC-015-1 | Pass | `test_tc_015_1_a_full_effective_date_shows_as_a_month_day_and_year` |
+| CLI-US-015 | TC-015-2 | Pass | `test_tc_015_2_a_year_only_date_is_labeled_year_only` |
+| CLI-US-015 | TC-015-3 | Pass | `test_tc_015_3_a_date_that_is_not_real_is_refused` |
+| CLI-US-015 | TC-015-4 | Pass | `test_tc_015_4_a_date_more_than_one_year_ahead_is_refused` |
+| CLI-US-015 | TC-015-5 | Pass | `test_tc_015_5_a_date_before_1990_is_refused` |
+| CLI-US-015 | TC-015-6 | Pass | `test_tc_015_6_changing_a_date_is_audited_with_the_old_date_the_new_date_and_the_person` |
+| CLI-US-015 | TC-015-7 | Pass | `test_tc_015_7_an_attached_file_shows_the_main_files_date` |
+| CLI-US-015 | TC-015-8 | Pass | `test_tc_015_8_a_reviewer_and_an_admin_can_each_enter_a_date` |
+| CLI-US-016 | TC-016-1 | Pass | `test_tc_016_1_a_package_with_no_contract_date_is_labeled_undated` |
+| CLI-US-016 | TC-016-2 | Pass | `test_tc_016_2_the_file_last_modified_date_is_not_used_as_the_contract_date` |
+| CLI-US-016 | TC-016-3 | Pass | `test_tc_016_3_the_needs_date_filter_shows_only_undated_packages` |
+| CLI-US-016 | TC-016-4 | Pass | `test_tc_016_4_an_undated_package_shows_date_unknown_in_the_age_column` |
+| CLI-US-016 | TC-016-5 | Deferred to 1C | Review complete is CLI-US-047. Not run. |
+| CLI-US-016 | TC-016-6 | Pass | `test_tc_016_6_adding_a_date_removes_the_undated_label_and_calculates_the_flag` |
+| CLI-US-016 | TC-016-7 | Pass | `test_tc_016_7_a_reviewer_and_an_admin_can_see_the_undated_label_and_filter` |
+| CLI-US-016 | TC-016-8 | Pass | `test_tc_016_8_there_is_no_action_that_sets_the_contract_date_from_the_upload_date` |
+| CLI-US-017 | TC-017-1 | Pass | `test_tc_017_1_exactly_five_years_is_not_older` |
+| CLI-US-017 | TC-017-2 | Pass | `test_tc_017_2_one_day_past_five_years_is_flagged` |
+| CLI-US-017 | TC-017-3 | Pass | `test_tc_017_3_a_year_only_date_uses_december_31_and_the_monthly_job` |
+| CLI-US-017 | TC-017-4 | Pass | `test_tc_017_4_editing_the_date_clears_the_flag_at_once` |
+| CLI-US-017 | TC-017-5 | Pass | `test_tc_017_5_the_monthly_job_at_0005_et_on_the_1st_flags_what_crossed_since_the_last_run` |
+| CLI-US-017 | TC-017-6 | Deferred to 1C | Counted-fees page is CLI-US-046. Not run. |
+| CLI-US-017 | TC-017-7 | Pass | `test_tc_017_7_an_undated_package_shows_date_unknown_and_no_flag` |
+| CLI-US-017 | TC-017-8 | Pass | `test_tc_017_8_an_attached_file_shows_the_main_files_flag_and_the_flag_is_read_only` |
+| CLI-US-021 | TC-021-1 | Pass | `test_tc_021_1_remove_with_a_reason_hides_the_file_and_audits_the_reason` |
+| CLI-US-021 | TC-021-2 | Pass | `test_tc_021_2_remove_without_a_reason_is_refused` |
+| CLI-US-021 | TC-021-3 | Pass | `test_tc_021_3_removing_a_main_file_confirms_and_removes_its_attachments` |
+| CLI-US-021 | TC-021-4 | Pass | `test_tc_021_4_restore_brings_the_file_back_with_its_tags_and_date` |
+| CLI-US-021 | TC-021-5 | Deferred to 1C | Counted-fees page is CLI-US-046. Not run. |
+| CLI-US-021 | TC-021-6 | Pass | `test_tc_021_6_a_reviewer_cannot_remove_a_file` |

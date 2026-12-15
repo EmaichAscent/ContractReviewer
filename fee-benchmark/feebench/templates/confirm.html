@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}Confirm{% endblock %}
+{% block content %}
+<section class="card">
+  <h1>Confirm</h1>
+  <p class="confirm">{{ message }}</p>
+  {% if files %}
+  <ul class="confirm-files">
+    {% for name in files %}<li>{{ name }}</li>{% endfor %}
+  </ul>
+  {% endif %}
+  <form method="post" action="{{ action }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    {% for name, value in hidden %}
+    <input type="hidden" name="{{ name }}" value="{{ value }}">
+    {% endfor %}
+    <input type="hidden" name="confirm" value="yes">
+    <button type="submit">Confirm</button>
+  </form>
+</section>
+{% endblock %}

@@ -31,6 +31,16 @@ ACTIONS = {
     "file.upload": "File uploaded",
     "file.download": "File downloaded",
     "file.remove": "File removed",
+    "file.restore": "File restored",
+    "file.duplicate_refused": "duplicate refused",
+    "file.classify": "Classification changed",
+    "file.attach": "File attached",
+    "file.detach": "File detached",
+    "file.client": "Client tag changed",
+    "file.contract_date": "Contract date changed",
+    "file.age_flag_refresh": "Older-than-5-years flag refreshed",
+    "client.create": "Client added",
+    "client.update": "Client renamed or address changed",
 }
 
 FORBIDDEN_KEY_PARTS = ("password", "hash", "token", "secret", "link_url", "content", "text")
