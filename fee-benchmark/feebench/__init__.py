@@ -9,6 +9,7 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 from . import access, envguard, storage
 from .audit import AuditWriteError
 from .config import Settings
+from .formguard import FormGuard
 from .db import make_engine
 from .timeutil import fmt_et
 
@@ -30,7 +31,10 @@ def create_app(settings: Settings | None = None, extra_blueprints=(), **config_o
         # so a file at the limit still reaches the view. The view refuses anything larger
         # with "File is larger than N MB". Each library upload is its own request.
         MAX_CONTENT_LENGTH=(settings.max_upload_mb * 1024 * 1024) + (1024 * 1024),
-        WTF_CSRF_TIME_LIMIT=None,
+        # Keep the HTTPS same-origin check. Browsers send Referer for a same-site
+        # form post because FormGuard sets Referrer-Policy: same-origin.
+        WTF_CSRF_SSL_STRICT=True,
+        WTF_CSRF_TIME_LIMIT=FormGuard.TOKEN_LIFETIME,
         PREFERRED_URL_SCHEME="https" if settings.force_https else "http",
     )
     app.config.update(config_overrides)
@@ -75,7 +79,7 @@ def create_app(settings: Settings | None = None, extra_blueprints=(), **config_o
         resp.headers["Expires"] = "0"
         resp.headers["X-Content-Type-Options"] = "nosniff"
         resp.headers["X-Frame-Options"] = "DENY"
-        resp.headers["Referrer-Policy"] = "no-referrer"  # keeps one-time links out of Referer headers
+        FormGuard.apply(resp)
         # script-src 'self' is the library upload script only (drag-and-drop, one request per file).
         # No inline script and no third-party script.
         resp.headers["Content-Security-Policy"] = (

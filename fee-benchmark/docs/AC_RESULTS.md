@@ -154,3 +154,11 @@ A duplicate (CLI-US-010) counts as refused in the batch summary "N stored, M ref
 | CLI-US-021 | TC-021-5 | Deferred to 1C | Counted-fees page is CLI-US-046. Not run. |
 | CLI-US-021 | TC-021-6 | Pass | `test_tc_021_6_a_reviewer_cannot_remove_a_file` |
 | CLI-US-021 | TC-021-7 | Pass | `test_tc_021_7_restore_is_refused_when_an_active_file_has_the_same_checksum` |
+
+BUG-038: on HTTPS, Flask-WTF requires a same-origin Referer after the form token matches. The page used to send `Referrer-Policy: no-referrer`, so the browser omitted that header and every sign-in was "Form expired". The token field was already accepted. `Referrer-Policy` is now `same-origin`. CSRF stays on, including the HTTPS same-origin check.
+
+| BUG-038 | TC-038-1 | Pass | `test_tc_038_1_plain_form_with_wrong_password_is_not_form_expired` |
+| BUG-038 | TC-038-2 | Pass | `test_tc_038_2_plain_form_with_the_right_password_opens_the_home_library` |
+| BUG-038 | TC-038-3 | Pass | `test_tc_038_3_missing_or_wrong_token_and_a_cross_site_post_are_refused` |
+| BUG-038 | TC-038-4 | Pass | `test_tc_038_4_a_stale_token_is_form_expired_and_a_reload_mints_a_fresh_one` |
+| BUG-038 | TC-038-5 | Pass | full suite, including `tests/test_us002_sign_in.py` |
