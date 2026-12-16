@@ -1,5 +1,6 @@
 """CLI-US-001: Separate environments and own data store."""
 import io
+import subprocess
 
 import pytest
 from sqlalchemy import create_engine, text
@@ -119,6 +120,65 @@ def test_us001_ac4_stored_file_is_never_served_to_someone_not_signed_in(app, rev
     assert reviewer_client.get(f"/files/{fid}/download").data == secret_bytes
 
 
+def test_restore_ignores_only_a_newer_clients_transaction_timeout_setting():
+    harmless = """pg_restore: error: could not execute query: ERROR:  unrecognized configuration parameter "transaction_timeout"
+Command was: SET transaction_timeout = 0;
+pg_restore: warning: errors ignored on restore: 1
+"""
+    assert ops.restore_stderr_is_harmless(harmless)
+    assert not ops.restore_stderr_is_harmless("")
+    # A different error that only happens to mention transaction_timeout.
+    lookalike = """pg_restore: error: could not execute query: ERROR:  duplicate key value violates unique constraint "stored_files_transaction_timeout"
+pg_restore: warning: errors ignored on restore: 1
+"""
+    assert not ops.restore_stderr_is_harmless(lookalike)
+    # The real error plus any second error.
+    second = harmless + 'pg_restore: error: could not execute query: ERROR:  relation "clients" already exists\n'
+    assert not ops.restore_stderr_is_harmless(second)
+    # The real error with any ignored-error count other than 1.
+    counted_as_two = harmless.replace("errors ignored on restore: 1", "errors ignored on restore: 2")
+    assert not ops.restore_stderr_is_harmless(counted_as_two)
+    # A longer parameter name is not the one statement we know.
+    longer = harmless.replace(
+        'parameter "transaction_timeout"',
+        'parameter "transaction_timeout_extra"')
+    assert not ops.restore_stderr_is_harmless(longer)
+    # An extra warning is not ignored.
+    assert not ops.restore_stderr_is_harmless(harmless + "pg_restore: warning: skipped something else\n")
+    kept = ops.strip_transaction_timeout(
+        "SET transaction_timeout = 0;\nCREATE TABLE kept (id int);\n-- transaction_timeout stays in a comment\n")
+    assert "SET transaction_timeout = 0;" not in kept
+    assert "CREATE TABLE kept" in kept
+    assert "transaction_timeout stays" in kept
+    assert ops.strip_transaction_timeout("SET transaction_timeout = 5;\n") == "SET transaction_timeout = 5;\n"
+
+
+def test_restore_fails_when_a_real_dump_contains_an_unrelated_error(tmp_path):
+    source = create_database("cli_fb_test_bad_restore_src", "test")
+    storage = tmp_path / "storage"
+    (storage / "objects").mkdir(parents=True)
+    target = None
+    try:
+        ops.backup(source, str(storage), str(tmp_path / "backup"))
+        sql = "SELECT made_up_missing_relation_zzz;\n" + ops.strip_transaction_timeout(
+            ops.archive_to_sql(tmp_path / "backup" / "db.dump"))
+        target = create_empty("cli_fb_test_bad_restore_dst")
+        with pytest.raises(subprocess.CalledProcessError) as caught:
+            ops.apply_dump_sql(target, sql)
+        assert b"made_up_missing_relation_zzz" in caught.value.stderr
+        eng = create_engine(target, future=True)
+        try:
+            with pytest.raises(Exception):
+                with eng.connect() as conn:
+                    conn.execute(text("SELECT count(*) FROM clients"))
+        finally:
+            eng.dispose()
+    finally:
+        drop_database("cli_fb_test_bad_restore_src")
+        if target:
+            drop_database("cli_fb_test_bad_restore_dst")
+
+
 def test_us001_ac5_backup_restores_into_a_separate_database_with_matching_counts_and_files(tmp_path):
     prod_url = create_database("cli_fb_test_production_b", "production")
     prd = build_app("cli_fb_test_production_b", "production", tmp_path / "prd5")
@@ -133,6 +193,10 @@ def test_us001_ac5_backup_restores_into_a_separate_database_with_matching_counts
         ops.restore(restore_url, str(tmp_path / "restore-files"), str(tmp_path / "backup"), "restore-test")
         result = ops.verify_restore(restore_url, str(tmp_path / "restore-files"), str(tmp_path / "backup"), samples=5)
         assert result["counts_match"], result
+        assert result["hashes_match"], result
+        for table in ("users", "stored_files", "audit_log", "app_settings", "clients", "age_flag_runs"):
+            assert table in result["restored_counts"], result["restored_counts"]
+            assert table in result["restored_hashes"]
         assert result["restored_counts"]["stored_files"] == manifest["counts"]["stored_files"] >= 6
         assert len(result["samples"]) == 5 and result["all_samples_ok"]
         # The restored copy runs as its own environment, not as production.

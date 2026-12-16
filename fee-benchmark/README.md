@@ -4,7 +4,11 @@ A new, separate app inside the `EmaichAscent/ContractReviewer` repo. It shares n
 database, storage or config with the existing ContractReviewer app at the repo root
 (`app.py`, `Dockerfile`, `Procfile`) or with Cam Ascent. CLI IDs only (CLI-EP-## / CLI-US-###).
 
-Release 0A (this branch): CLI-US-001 to CLI-US-006, accounts and access.
+Release 0A: CLI-US-001 to CLI-US-006, accounts and access.
+Release 0B (this branch): CLI-US-008 to CLI-US-017 and CLI-US-021, the document library.
+The older-than-5-years flag refreshes monthly (`manage.py recalculate-age-flags`,
+00:05 ET on the 1st) and whenever a contract date is saved. That command is not
+scheduled on Railway.
 
 ## Stack and why
 - **Python 3.12, Flask 3, server-rendered pages, SQLAlchemy Core + psycopg 3, PostgreSQL, pytest, gunicorn.**

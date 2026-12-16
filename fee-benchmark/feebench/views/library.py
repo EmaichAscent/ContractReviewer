@@ -1,102 +1,229 @@
+"""Document library (CLI-US-008 to CLI-US-017 and CLI-US-021).
+
+Replaces the Release 0A single-file upload. Every route declares a role.
+"""
 from __future__ import annotations
 
-from pathlib import Path
-
-from flask import (Blueprint, abort, current_app, flash, g, jsonify, redirect, render_template,
-                   request, send_file, url_for)
+from flask import (Blueprint, current_app, flash, g, jsonify, redirect, render_template, request,
+                   send_file, url_for)
 
 from .. import audit, storage
 from ..access import ADMIN, STAFF, access
-from ..db import all_rows, one, run, tx
-from ..timeutil import now
+from ..db import all_rows, one, tx
+from ..records import (Classification, ClientDirectory, LibraryCatalog, LibraryFiles, PackageRole,
+                       UploadService)
+from ..usstates import UsState
 
 bp = Blueprint("library", __name__)
 
-# Minimal storage foundation for CLI-US-001 (isolation and private access).
-# The full upload story (formats, scans, duplicates) replaces these rules later.
-ALLOWED_EXTENSIONS = {".pdf", ".doc", ".docx", ".xlsx"}
+
+def _wants_json() -> bool:
+    if request.path.startswith("/api/"):
+        return True
+    accept = request.headers.get("Accept", "")
+    return "application/json" in accept and "text/html" not in accept
 
 
-def _root() -> Path:
-    return current_app.extensions["feebench_storage"]
+def _hidden_form():
+    items = []
+    for key in request.form:
+        if key in ("csrf_token", "confirm"):
+            continue
+        for value in request.form.getlist(key):
+            items.append((key, value))
+    return items
 
 
-def _active_files(conn):
-    return all_rows(conn, """SELECT f.id, f.original_name, f.size_bytes, f.uploaded_at, u.email AS uploaded_by_email
-                               FROM stored_files f JOIN users u ON u.id = f.uploaded_by
-                              WHERE f.removed_at IS NULL ORDER BY f.uploaded_at DESC, f.id DESC""")
+def _finish(result, redirect_to: str, title: str = "Not saved"):
+    if result.confirm_message:
+        if _wants_json():
+            return jsonify(confirm=result.confirm_message, files=result.confirm_files), 200
+        return render_template("confirm.html", message=result.confirm_message, files=result.confirm_files,
+                               action=request.path, hidden=_hidden_form()), 200
+    if not result.ok:
+        if _wants_json():
+            return jsonify(error=result.message), result.status
+        return render_template("message.html", title=title, message=result.message), result.status
+    if _wants_json():
+        return jsonify(ok=True)
+    return redirect(redirect_to)
+
+
+def _not_found():
+    return render_template("message.html", title="File not found", message="File not found"), 404
 
 
 @bp.get("/library")
 @access(STAFF)
 def library():
     with tx() as conn:
-        files = _active_files(conn)
-    return render_template("library.html", files=files)
+        page = LibraryCatalog.page(conn, request.args)
+        clients = ClientDirectory.list_all(conn)
+    kept = {key: value for key, value in request.args.items() if key != "page" and value}
+
+    def page_url(number):
+        return url_for("library.library", page=number, **kept)
+
+    return render_template(
+        "library.html", page=page, clients=clients, states=UsState.ALL,
+        classifications=Classification.CHOICES, page_url=page_url,
+        unclassified=Classification.LABELS[Classification.UNCLASSIFIED],
+    )
 
 
 @bp.get("/api/files")
 @access(STAFF)
 def api_files():
     with tx() as conn:
-        files = _active_files(conn)
-    return jsonify(files=[{"id": f["id"], "name": f["original_name"], "size_bytes": f["size_bytes"],
-                           "uploaded_by": f["uploaded_by_email"], "uploaded_at": f["uploaded_at"].isoformat()}
-                          for f in files])
+        files = LibraryCatalog.active_files(conn)
+    return jsonify(files=[{
+        "id": row["id"], "name": row["original_name"], "size_bytes": row["size_bytes"],
+        "uploaded_by": row["uploaded_by_email"], "uploaded_at": row["uploaded_at"].isoformat(),
+    } for row in files])
+
+
+@bp.post("/api/files")
+@access(STAFF)
+def upload_api():
+    uploaded = request.files.get("file")
+    name = uploaded.filename if uploaded else ""
+    if not uploaded or not (name or "").strip():
+        return jsonify(_one_refused("", "Choose a file to upload."))
+    result = UploadService.store_one(uploaded.stream, name, g.cli_user, uploaded.mimetype)
+    return jsonify(result)
+
+
+def _one_refused(name, message):
+    return {"outcome": "refused", "name": name, "message": message, "file_id": None,
+            "duplicate_of_url": None, "duplicate_of_name": None, "duplicate_uploaded": None, "status": None}
 
 
 @bp.post("/files/upload")
 @access(STAFF)
 def upload():
-    f = request.files.get("file")
-    name = (f.filename or "").strip() if f else ""
-    if not f or not name:
+    files = [item for item in request.files.getlist("file") if item and (item.filename or "").strip()]
+    if not files:
         flash("Choose a file to upload.")
         return redirect(url_for("library.library"))
-    ext = Path(name).suffix.lower()
-    if ext not in ALLOWED_EXTENSIONS:
-        flash("Only PDF, Word (.doc, .docx) and Excel (.xlsx) files can be uploaded.")
+    if len(files) > UploadService.MAX_FILES:
+        return render_template("message.html", title="Too many files",
+                               message="A batch can hold up to 50 files."), 400
+    results = [UploadService.store_one(item.stream, item.filename, g.cli_user, item.mimetype) for item in files]
+    summary = UploadService.summary(results)
+    if len(results) == 1 and results[0]["outcome"] == "stored" and not _wants_json():
+        flash(f"Uploaded {results[0]['name']}.")
         return redirect(url_for("library.library"))
-    key, size, sha = storage.save(_root(), f.stream)
-    try:
-        with tx() as conn:
-            row = one(conn, """INSERT INTO stored_files (original_name, content_type, size_bytes, sha256,
-                                                         storage_key, uploaded_by)
-                               VALUES (:n, :c, :s, :h, :k, :u) RETURNING id""",
-                      n=name[:255], c=f.mimetype or "application/octet-stream", s=size, h=sha, k=key,
-                      u=g.cli_user["id"])
-            audit.record(conn, action="file.upload", object_type="file", object_id=row["id"], actor=g.cli_user,
-                         new={"name": name[:255], "size_bytes": size, "sha256": sha})
-    except Exception:
-        storage.delete_object(_root(), key)  # no orphan bytes if the database save failed
-        raise
-    flash(f"Uploaded {name}.")
-    return redirect(url_for("library.library"))
+    if _wants_json():
+        return jsonify(results=results, summary=summary)
+    return render_template("upload_results.html", results=results, summary=summary)
+
+
+@bp.get("/files/<int:file_id>")
+@access(STAFF)
+def detail(file_id: int):
+    with tx() as conn:
+        item = LibraryCatalog.one(conn, file_id)
+        if item is None:
+            return _not_found()
+        clients = ClientDirectory.list_all(conn)
+        agreements = []
+        if item["show_attach"]:
+            agreements = all_rows(conn, """SELECT id, original_name FROM stored_files
+                                            WHERE attached_to IS NULL AND classification = 'agreement'
+                                              AND removed_at IS NULL AND id <> :id
+                                            ORDER BY lower(original_name), id""", id=file_id)
+    return render_template("file_detail.html", item=item, clients=clients, states=UsState.ALL,
+                           classifications=Classification.CHOICES, roles=PackageRole.CHOICES,
+                           agreements=agreements)
 
 
 @bp.get("/files/<int:file_id>/download")
 @access(STAFF)
 def download(file_id: int):
     with tx() as conn:
-        f = one(conn, "SELECT * FROM stored_files WHERE id=:id AND removed_at IS NULL", id=file_id)
-        if f is None:
-            abort(404)
+        row = one(conn, "SELECT * FROM stored_files WHERE id=:id AND removed_at IS NULL", id=file_id)
+        if row is None:
+            return _not_found()
+        path = storage.open_path(current_app.extensions["feebench_storage"], row["storage_key"])
+        if not path.exists():
+            return _not_found()
         audit.record(conn, action="file.download", object_type="file", object_id=file_id, actor=g.cli_user)
-    return send_file(storage.open_path(_root(), f["storage_key"]), as_attachment=True,
-                     download_name=f["original_name"], mimetype=f["content_type"])
+    return send_file(path, as_attachment=True, download_name=row["original_name"], mimetype=row["content_type"])
+
+
+@bp.post("/files/<int:file_id>/classification")
+@access(STAFF)
+def classify_one(file_id: int):
+    with tx() as conn:
+        result = LibraryFiles.classify(conn, [file_id], request.form.get("classification"),
+                                       request.form.get("confirm"), g.cli_user)
+    return _finish(result, url_for("library.detail", file_id=file_id))
+
+
+@bp.post("/files/classify")
+@access(STAFF)
+def classify_many():
+    with tx() as conn:
+        result = LibraryFiles.classify(conn, request.form.getlist("file_id"), request.form.get("classification"),
+                                       request.form.get("confirm"), g.cli_user)
+    return _finish(result, url_for("library.library"))
+
+
+@bp.post("/files/<int:file_id>/attach")
+@access(STAFF)
+def attach(file_id: int):
+    with tx() as conn:
+        result = LibraryFiles.attach(conn, file_id, request.form.get("main_id"), request.form.get("role"), g.cli_user)
+    return _finish(result, url_for("library.detail", file_id=file_id))
+
+
+@bp.post("/files/<int:file_id>/detach")
+@access(STAFF)
+def detach(file_id: int):
+    with tx() as conn:
+        result = LibraryFiles.detach(conn, file_id, g.cli_user)
+    return _finish(result, url_for("library.detail", file_id=file_id))
+
+
+@bp.post("/files/<int:file_id>/client")
+@access(STAFF)
+def set_client(file_id: int):
+    with tx() as conn:
+        result = LibraryFiles.set_client(conn, file_id, request.form.get("client_id"), request.form.get("new_name"),
+                                         request.form.get("new_city"), request.form.get("new_state"), g.cli_user)
+    return _finish(result, url_for("library.detail", file_id=file_id))
+
+
+@bp.post("/files/<int:file_id>/contract-date")
+@access(STAFF)
+def set_contract_date(file_id: int):
+    with tx() as conn:
+        result = LibraryFiles.set_contract_date(
+            conn, file_id, request.form.get("precision"), request.form.get("contract_date"),
+            request.form.get("contract_year"), request.form.get("date_type"), g.cli_user)
+    return _finish(result, url_for("library.detail", file_id=file_id))
 
 
 @bp.post("/files/<int:file_id>/remove")
 @access(ADMIN)
 def remove(file_id: int):
     with tx() as conn:
-        f = one(conn, "SELECT * FROM stored_files WHERE id=:id AND removed_at IS NULL FOR UPDATE", id=file_id)
-        if f is None:
-            abort(404)
-        run(conn, "UPDATE stored_files SET removed_at=:t, removed_by=:u WHERE id=:id",
-            t=now(), u=g.cli_user["id"], id=file_id)
-        audit.record(conn, action="file.remove", object_type="file", object_id=file_id, actor=g.cli_user,
-                     old={"removed": False}, new={"removed": True}, details={"name": f["original_name"]})
-    return render_template("message.html", title="File removed",
-                           message=f"{f['original_name']} was removed from the library.",
-                           back=url_for("library.library"))
+        result = LibraryFiles.remove(conn, file_id, request.form.get("reason"), request.form.get("confirm"),
+                                     g.cli_user)
+    if result.confirm_message:
+        return _finish(result, url_for("library.detail", file_id=file_id))
+    if not result.ok:
+        return _finish(result, url_for("library.detail", file_id=file_id))
+    return render_template("message.html", title="File removed", message=result.message,
+                           back=url_for("library.library")), 200
+
+
+@bp.post("/files/<int:file_id>/restore")
+@access(ADMIN)
+def restore(file_id: int):
+    with tx() as conn:
+        result = LibraryFiles.restore(conn, file_id, g.cli_user)
+    if not result.ok:
+        return _finish(result, url_for("library.detail", file_id=file_id))
+    return render_template("message.html", title="File restored", message=result.message,
+                           back=url_for("library.detail", file_id=file_id)), 200

@@ -37,7 +37,7 @@ def test_us005_ac1_every_release_0a_action_writes_one_entry_within_5_seconds(
     expected.append(("settings.change", admin["id"], "setting", "invite_domain_limit"))
     upload(a, "made-up-audit.pdf"); expected.append(("file.upload", admin["id"], "file", "1"))
     a.get("/files/1/download"); expected.append(("file.download", admin["id"], "file", "1"))
-    a.post("/files/1/remove"); expected.append(("file.remove", admin["id"], "file", "1"))
+    a.post("/files/1/remove", data={"reason": "Made-up test removal"}); expected.append(("file.remove", admin["id"], "file", "1"))
     a.post("/sign-out"); expected.append(("auth.sign_out", admin["id"], "user", str(admin["id"])))
 
     r = app.test_client()

@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}Client{% endblock %}
+{% block content %}
+<h1>Client</h1>
+<section class="card">
+  <p><span class="confidential">Confidential</span></p>
+  <form method="post" autocomplete="off">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label>Name <input name="name" value="{{ client.name }}" maxlength="100" required autocomplete="off"></label>
+    <label>City <input name="city" value="{{ client.city }}" maxlength="100" required autocomplete="off"></label>
+    <label>State
+      <select name="state" required>
+        {% for code, label in states %}
+        <option value="{{ code }}"{% if client.state == code %} selected{% endif %}>{{ code }} — {{ label }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <button type="submit">Save client</button>
+  </form>
+</section>
+{% endblock %}

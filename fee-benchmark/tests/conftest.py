@@ -54,6 +54,11 @@ class Clock:
     def advance(self, **kw):
         self.offset += timedelta(**kw)
 
+    def freeze(self, moment):
+        if moment.tzinfo is None:
+            moment = moment.replace(tzinfo=timezone.utc)
+        self.offset = moment - datetime.now(timezone.utc)
+
 
 def build_app(dbname: str, app_env: str, storage_dir, clock=None, force_https=False, extra_blueprints=(),
               **overrides):
@@ -85,7 +90,7 @@ def truncate_all(owner_engine):
     with owner_engine.begin() as conn:
         conn.execute(text("SET LOCAL session_replication_role = replica"))  # skip the audit no-truncate trigger
         conn.execute(text("""TRUNCATE audit_log, user_sessions, set_password_links, login_throttle, app_settings,
-                                      stored_files, users RESTART IDENTITY CASCADE"""))
+                                      age_flag_runs, stored_files, clients, users RESTART IDENTITY CASCADE"""))
 
 
 @pytest.fixture
@@ -165,6 +170,51 @@ def upload(client, name="made-up-agreement.pdf", data=b"%PDF-1.4 made-up test fi
 
     return client.post("/files/upload", data={"file": (io.BytesIO(data), name)},
                        content_type="multipart/form-data")
+
+
+def pdf_bytes(token=b"made-up"):
+    return b"%PDF-1.4\n" + token + b"\n%%EOF\n"
+
+
+def docx_bytes(token=b"made-up"):
+    import io
+    import zipfile
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as archive:
+        archive.writestr("word/document.xml",
+                         b"<?xml version='1.0'?><document>" + token + b"</document>")
+    return buf.getvalue()
+
+
+def xlsx_bytes(token=b"made-up"):
+    import io
+    import zipfile
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as archive:
+        archive.writestr("xl/workbook.xml", b"<?xml version='1.0'?><workbook>" + token + b"</workbook>")
+    return buf.getvalue()
+
+
+def doc_bytes(token=b"made-up"):
+    return b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1" + b"\x00" * 64 + b"WordDocument" + token
+
+
+def post_files(client, pairs, api=False):
+    """pairs is a list of (filename, bytes). api=True posts one file to the JSON upload."""
+    import io
+
+    payload = [(io.BytesIO(data), name) for name, data in pairs]
+    if api:
+        name, data = pairs[0]
+        return client.post("/api/files", data={"file": (io.BytesIO(data), name)},
+                           content_type="multipart/form-data", headers={"Accept": "application/json"})
+    if len(payload) == 1:
+        files = payload[0]
+    else:
+        files = payload
+    return client.post("/files/upload", data={"file": files}, content_type="multipart/form-data")
 
 
 def make_user_in(owner_url, email, role="reviewer", status="active", password=PASSWORD):
