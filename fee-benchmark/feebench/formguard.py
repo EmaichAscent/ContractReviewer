@@ -13,8 +13,6 @@ from __future__ import annotations
 
 class FormGuard:
     REFERRER_POLICY = "same-origin"
-    # A form left open past this is stale. A fresh page load mints a new token.
-    TOKEN_LIFETIME = 12 * 60 * 60
 
     @staticmethod
     def apply(response):

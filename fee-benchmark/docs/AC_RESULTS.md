@@ -160,5 +160,5 @@ BUG-038: on HTTPS, Flask-WTF requires a same-origin Referer after the form token
 | BUG-038 | TC-038-1 | Pass | `test_tc_038_1_plain_form_with_wrong_password_is_not_form_expired` |
 | BUG-038 | TC-038-2 | Pass | `test_tc_038_2_plain_form_with_the_right_password_opens_the_home_library` |
 | BUG-038 | TC-038-3 | Pass | `test_tc_038_3_missing_or_wrong_token_and_a_cross_site_post_are_refused` |
-| BUG-038 | TC-038-4 | Pass | `test_tc_038_4_a_stale_token_is_form_expired_and_a_reload_mints_a_fresh_one` |
+| BUG-038 | TC-038-4 | Pass | `test_tc_038_4_a_token_from_a_lost_session_is_form_expired_until_reload` |
 | BUG-038 | TC-038-5 | Pass | full suite, including `tests/test_us002_sign_in.py` |

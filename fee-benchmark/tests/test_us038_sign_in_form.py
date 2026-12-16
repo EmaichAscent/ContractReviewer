@@ -4,7 +4,6 @@ The test client does what Chrome does under Referrer-Policy: same-origin:
 the POST carries the sign-in page as Referer, and no CSRF header.
 """
 import re
-import time
 
 from conftest import PASSWORD, build_app, truncate_all
 from feebench.auth import MSG_BAD_CREDENTIALS
@@ -84,18 +83,19 @@ def test_tc_038_3_missing_or_wrong_token_and_a_cross_site_post_are_refused(
         app.extensions["feebench_engine"].dispose()
 
 
-def test_tc_038_4_a_stale_token_is_form_expired_and_a_reload_mints_a_fresh_one(
+def test_tc_038_4_a_token_from_a_lost_session_is_form_expired_until_reload(
         test_db, owner_engine, tmp_path, make_user):
-    app = _app(test_db, owner_engine, tmp_path, make_user, WTF_CSRF_TIME_LIMIT=1)
+    app = _app(test_db, owner_engine, tmp_path, make_user)
     try:
-        client = app.test_client()
-        page = client.get("/sign-in", base_url=BASE)
-        token = _token(page.data)
-        time.sleep(2)
-        stale = _post(client, token, "andrea@example.test", "not-the-password")
-        assert stale.status_code == 400 and b"Form expired" in stale.data
-        fresh = client.get("/sign-in", base_url=BASE)
-        again = _post(client, _token(fresh.data), "andrea@example.test", "not-the-password")
+        assert app.config["WTF_CSRF_TIME_LIMIT"] is None
+        first = app.test_client()
+        token = _token(first.get("/sign-in", base_url=BASE).data)
+        # A new cookie jar is a lost or rotated form session. The old token must not match.
+        fresh_browser = app.test_client()
+        refused = _post(fresh_browser, token, "andrea@example.test", "not-the-password")
+        assert refused.status_code == 400 and b"Form expired" in refused.data
+        reloaded = fresh_browser.get("/sign-in", base_url=BASE)
+        again = _post(fresh_browser, _token(reloaded.data), "andrea@example.test", "not-the-password")
         assert again.status_code == 401
         assert MSG_BAD_CREDENTIALS.encode() in again.data
         assert b"Form expired" not in again.data

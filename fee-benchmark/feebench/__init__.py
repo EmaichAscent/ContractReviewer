@@ -34,7 +34,7 @@ def create_app(settings: Settings | None = None, extra_blueprints=(), **config_o
         # Keep the HTTPS same-origin check. Browsers send Referer for a same-site
         # form post because FormGuard sets Referrer-Policy: same-origin.
         WTF_CSRF_SSL_STRICT=True,
-        WTF_CSRF_TIME_LIMIT=FormGuard.TOKEN_LIFETIME,
+        WTF_CSRF_TIME_LIMIT=None,
         PREFERRED_URL_SCHEME="https" if settings.force_https else "http",
     )
     app.config.update(config_overrides)
