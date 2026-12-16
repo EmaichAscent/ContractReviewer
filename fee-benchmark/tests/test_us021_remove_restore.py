@@ -2,7 +2,9 @@
 
 TC-021-5 (removed files drop out of the counted-fees page) is deferred to
 Release 1C. That page is CLI-US-046. Removed files are already left out of the
-library and out of duplicate checks.
+library and out of duplicate checks. TC-021-4 is the regression that a restore
+with no active copy of the same bytes still succeeds. TC-021-7 refuses a
+restore when an active file already has that checksum.
 """
 import re
 
@@ -52,7 +54,7 @@ def test_tc_021_3_removing_a_main_file_confirms_and_removes_its_attachments(admi
     assert admin_client.get("/api/files").get_json()["files"] == []
 
 
-def test_tc_021_4_restore_brings_the_file_back_with_its_tags_and_date(admin_client):
+def test_tc_021_4_restore_with_no_active_match_brings_the_file_back_with_its_tags_and_date(admin_client):
     file_id = _agree(admin_client, "restore-me.pdf", b"restore-me")
     admin_client.post(f"/files/{file_id}/classification", data={"classification": "agreement"})
     admin_client.post(f"/files/{file_id}/client", data={"new_name": "Restore Test Co", "new_city": "Austin",
@@ -72,6 +74,31 @@ def test_tc_021_4_restore_brings_the_file_back_with_its_tags_and_date(admin_clie
     assert b'class="state-value">TX<' in page
     assert b"Mar 15, 2021" in page
     assert [row["name"] for row in admin_client.get("/api/files").get_json()["files"]] == ["restore-me.pdf"]
+
+
+def test_tc_021_7_restore_is_refused_when_an_active_file_has_the_same_checksum(admin_client, admin, owner_engine):
+    blob = pdf_bytes(b"restore-after-reupload")
+    assert post_files(admin_client, [("file-a.pdf", blob)]).status_code == 302
+    removed = admin_client.get("/api/files").get_json()["files"][0]
+    assert admin_client.post(f"/files/{removed['id']}/remove", data={"reason": "Made-up removal before reupload"}).status_code == 200
+    assert post_files(admin_client, [("file-b.pdf", blob)]).status_code == 302
+    active = admin_client.get("/api/files").get_json()["files"]
+    assert [row["name"] for row in active] == ["file-b.pdf"]
+    refused = admin_client.post(f"/files/{removed['id']}/restore")
+    assert refused.status_code == 400
+    assert b"This file is already in the library as file-b.pdf. Restore cancelled." in refused.data
+    assert [row["name"] for row in admin_client.get("/api/files").get_json()["files"]] == ["file-b.pdf"]
+    from sqlalchemy import text
+    with owner_engine.connect() as conn:
+        still_removed = conn.execute(text("SELECT removed_at IS NOT NULL FROM stored_files WHERE id=:id"),
+                                     {"id": removed["id"]}).scalar()
+    assert still_removed is True
+    entry = audit_rows(owner_engine, "file.duplicate_refused")[-1]
+    assert entry["user_id"] == admin["id"]
+    assert entry["object_id"] == str(active[0]["id"])
+    assert entry["details"]["matched_file_name"] == "file-b.pdf"
+    assert entry["details"]["matched_file_id"] == active[0]["id"]
+    assert entry["details"]["sha256"]
 
 
 def test_tc_021_6_a_reviewer_cannot_remove_a_file(reviewer_client, admin_client):

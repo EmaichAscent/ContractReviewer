@@ -358,6 +358,23 @@ class ClientDirectory:
         return Result(True, "Saved")
 
 
+class ActiveChecksum:
+    """The one active file for a checksum. Upload and restore take the same lock
+    so two requests cannot both make a copy active."""
+
+    @staticmethod
+    def lock(conn, sha256: str) -> None:
+        run(conn, "SELECT pg_advisory_xact_lock(:k)", k=int(sha256[:15], 16))
+
+    @staticmethod
+    def find_active(conn, sha256: str):
+        return one(conn, """SELECT id, original_name, uploaded_at FROM stored_files
+                            WHERE sha256=:h AND removed_at IS NULL
+                            ORDER BY id
+                            LIMIT 1
+                            FOR UPDATE""", h=sha256)
+
+
 class UploadService:
     MAX_FILES = 50
 
@@ -393,10 +410,8 @@ class UploadService:
             return _refused(clean, problem)
         try:
             with tx() as conn:
-                run(conn, "SELECT pg_advisory_xact_lock(:k)", k=int(written.sha256[:15], 16))
-                duplicate = one(conn, """SELECT id, original_name, uploaded_at FROM stored_files
-                                          WHERE sha256=:h AND removed_at IS NULL ORDER BY id LIMIT 1""",
-                                h=written.sha256)
+                ActiveChecksum.lock(conn, written.sha256)
+                duplicate = ActiveChecksum.find_active(conn, written.sha256)
                 if duplicate:
                     ObjectStore.discard(root, written.key)
                     audit.record(conn, action="file.duplicate_refused", object_type="file",
@@ -646,6 +661,15 @@ class LibraryFiles:
             return Result(False, "File not found", 404)
         if row["removed_at"] is None:
             return Result(False, "File is not removed")
+        ActiveChecksum.lock(conn, row["sha256"])
+        active = ActiveChecksum.find_active(conn, row["sha256"])
+        if active is not None:
+            audit.record(conn, action="file.duplicate_refused", object_type="file", object_id=active["id"],
+                         actor=actor,
+                         details={"uploaded_name": row["original_name"], "matched_file_id": active["id"],
+                                  "matched_file_name": active["original_name"], "sha256": row["sha256"]})
+            return Result(False,
+                          f"This file is already in the library as {active['original_name']}. Restore cancelled.")
         run(conn, """UPDATE stored_files SET removed_at=NULL, removed_by=NULL, removed_reason=NULL WHERE id=:id""",
             id=file_id)
         audit.record(conn, action="file.restore", object_type="file", object_id=file_id, actor=actor,

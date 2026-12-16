@@ -153,3 +153,4 @@ A duplicate (CLI-US-010) counts as refused in the batch summary "N stored, M ref
 | CLI-US-021 | TC-021-4 | Pass | `test_tc_021_4_restore_brings_the_file_back_with_its_tags_and_date` |
 | CLI-US-021 | TC-021-5 | Deferred to 1C | Counted-fees page is CLI-US-046. Not run. |
 | CLI-US-021 | TC-021-6 | Pass | `test_tc_021_6_a_reviewer_cannot_remove_a_file` |
+| CLI-US-021 | TC-021-7 | Pass | `test_tc_021_7_restore_is_refused_when_an_active_file_has_the_same_checksum` |
