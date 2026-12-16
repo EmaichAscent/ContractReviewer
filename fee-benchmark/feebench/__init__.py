@@ -27,6 +27,9 @@ def create_app(settings: Settings | None = None, extra_blueprints=(), **config_o
         SESSION_COOKIE_SECURE=settings.force_https,
         SESSION_COOKIE_SAMESITE="Lax",
         MAX_CONTENT_LENGTH=settings.max_upload_mb * 1024 * 1024,
+        # HTTPS form posts must send a same-origin Referer. The page policy below
+        # is what makes the browser send it. Tokens do not expire by age.
+        WTF_CSRF_SSL_STRICT=True,
         WTF_CSRF_TIME_LIMIT=None,
         PREFERRED_URL_SCHEME="https" if settings.force_https else "http",
     )
@@ -71,7 +74,9 @@ def create_app(settings: Settings | None = None, extra_blueprints=(), **config_o
         resp.headers["Expires"] = "0"
         resp.headers["X-Content-Type-Options"] = "nosniff"
         resp.headers["X-Frame-Options"] = "DENY"
-        resp.headers["Referrer-Policy"] = "no-referrer"  # keeps one-time links out of Referer headers
+        # same-origin: a form post to this site sends Referer, which the HTTPS CSRF
+        # check requires. One-time links are still withheld from other sites.
+        resp.headers["Referrer-Policy"] = "same-origin"
         resp.headers["Content-Security-Policy"] = (
             "default-src 'self'; style-src 'self'; script-src 'none'; frame-ancestors 'none'; form-action 'self'")
         if settings.force_https:

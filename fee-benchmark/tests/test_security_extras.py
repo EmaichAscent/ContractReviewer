@@ -31,5 +31,5 @@ def test_sign_in_next_parameter_cannot_redirect_off_site(app, reviewer):
 def test_security_headers_present(client):
     r = client.get("/sign-in")
     assert r.headers["X-Frame-Options"] == "DENY"
-    assert r.headers["Referrer-Policy"] == "no-referrer"
+    assert r.headers["Referrer-Policy"] == "same-origin"
     assert "default-src 'self'" in r.headers["Content-Security-Policy"]
