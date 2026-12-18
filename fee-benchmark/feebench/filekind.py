@@ -8,6 +8,8 @@ from __future__ import annotations
 import zipfile
 from pathlib import Path
 
+from .olecompound import OleCompound
+
 
 class FileKind:
     ALLOWED = {".pdf", ".doc", ".docx", ".xlsx"}
@@ -44,9 +46,12 @@ class FileKind:
             # %PDF- is a normal PDF. The 0A test files use a short "%PDF " prefix; both count.
             return head.startswith(b"%PDF")
         if ext == ".doc":
-            if not head.startswith(b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1"):
+            # The 8-byte OLE signature is shared with .xls and .ppt. A Word file
+            # is one whose directory names a WordDocument stream. That name is
+            # UTF-16LE and the directory sector can sit far past this prefix.
+            if not head.startswith(OleCompound.SIGNATURE):
                 return False
-            return FileKind._contains(path, b"WordDocument")
+            return OleCompound.contains_stream(path, "WordDocument")
         if ext in (".docx", ".xlsx"):
             if not head.startswith((b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08")):
                 return False
@@ -59,16 +64,3 @@ class FileKind:
                 return "word/document.xml" in names
             return "xl/workbook.xml" in names
         return False
-
-    @staticmethod
-    def _contains(path: Path, needle: bytes) -> bool:
-        prev = b""
-        with open(path, "rb") as handle:
-            while True:
-                chunk = handle.read(1024 * 1024)
-                if not chunk:
-                    return False
-                data = prev + chunk
-                if needle in data:
-                    return True
-                prev = data[-(len(needle) - 1):] if len(needle) > 1 else b""
