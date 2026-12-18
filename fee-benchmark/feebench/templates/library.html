@@ -65,7 +65,7 @@
   <label>Needs date <input type="checkbox" name="needs_date" value="1"{% if page.filters.needs_date %} checked{% endif %}></label>
   <button type="submit">Filter</button>
 </form>
-<p class="count"><span id="match-count">{{ page.total }}</span> {{ 'file' if page.total == 1 else 'files' }}</p>
+<p class="count" id="library-count"><span id="match-count">{{ page.total }}</span> {{ 'file' if page.total == 1 else 'files' }}</p>
 
 {% if page.filters.status != 'removed' %}
 <form id="bulk-classify" method="post" action="{{ url_for('library.classify_many') }}" class="inline">
@@ -81,6 +81,7 @@
 </form>
 {% endif %}
 
+<div id="library-rows">
 {% if page.rows %}
 <table>
   <thead>
@@ -138,5 +139,6 @@
 {% else %}
 <p class="empty">No files match.</p>
 {% endif %}
+</div>
 {% endblock %}
 {% block scripts %}<script src="{{ url_for('static', filename='upload.js') }}"></script>{% endblock %}

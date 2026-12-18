@@ -80,8 +80,8 @@ def create_app(settings: Settings | None = None, extra_blueprints=(), **config_o
         resp.headers["X-Content-Type-Options"] = "nosniff"
         resp.headers["X-Frame-Options"] = "DENY"
         FormGuard.apply(resp)
-        # script-src 'self' is the library upload script only (drag-and-drop, one request per file).
-        # No inline script and no third-party script.
+        # script-src 'self' is the library upload script only (drag-and-drop, one request per file,
+        # then a same-origin fetch that refreshes the file list). No inline script and no third-party script.
         resp.headers["Content-Security-Policy"] = (
             "default-src 'self'; style-src 'self'; script-src 'self'; frame-ancestors 'none'; form-action 'self'")
         if settings.force_https:
