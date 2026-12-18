@@ -198,7 +198,11 @@ def xlsx_bytes(token=b"made-up"):
 
 
 def doc_bytes(token=b"made-up"):
-    return b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1" + b"\x00" * 64 + b"WordDocument" + token
+    # A real OLE2 .doc: the WordDocument name is a UTF-16LE directory entry,
+    # not the ASCII bytes that sit next to the signature.
+    from ole_sample import OleSample
+
+    return OleSample.doc(token)
 
 
 def post_files(client, pairs, api=False):
