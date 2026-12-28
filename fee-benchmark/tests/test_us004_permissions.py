@@ -8,7 +8,7 @@ from feebench import access
 
 ADMIN_ONLY_GET = ["/admin/users", "/api/users", "/admin/audit", "/admin/fee-types", "/admin/suggestions",
                   "/admin/settings"]
-MENU_ADMIN_ITEMS = ["users", "fee-types", "suggestions", "audit", "settings"]
+MENU_ADMIN_ITEMS = ["users", "fee-types", "unit-bases", "fees", "suggestions", "audit", "settings"]
 
 
 def test_us004_ac1_reviewer_gets_403_and_no_user_data_from_users_page_and_api(reviewer_client, admin):

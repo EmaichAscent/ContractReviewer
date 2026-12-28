@@ -16,7 +16,9 @@
       <a href="{{ url_for('library.library') }}" data-menu="library">Library</a>
       {% if me.role == 'admin' %}
       <a href="{{ url_for('users.users_page') }}" data-menu="users">Users</a>
-      <a href="{{ url_for('admin_stubs.fee_types') }}" data-menu="fee-types">Fee types</a>
+      <a href="{{ url_for('catalog.admin_fee_types') }}" data-menu="fee-types">Fee types</a>
+      <a href="{{ url_for('catalog.unit_bases_page') }}" data-menu="unit-bases">Unit bases</a>
+      <a href="{{ url_for('fees.fee_list') }}" data-menu="fees">Fees</a>
       <a href="{{ url_for('admin_stubs.suggestions') }}" data-menu="suggestions">Suggestions</a>
       <a href="{{ url_for('audit_views.audit_list') }}" data-menu="audit">Audit log</a>
       <a href="{{ url_for('users.settings_page') }}" data-menu="settings">Settings</a>

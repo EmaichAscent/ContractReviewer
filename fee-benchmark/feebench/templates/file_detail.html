@@ -23,6 +23,8 @@
     <dt>Contract date</dt><dd class="contract">{{ item.contract_label }}{% if item.year_only %} <span class="year-only">Year only</span>{% endif %}{% if item.date_type_label %} <span class="date-type">{{ item.date_type_label }}</span>{% endif %}</dd>
     <dt>Older-than-5-years flag</dt><dd class="age">{{ item.age_label }}</dd>
     <dt>Status</dt><dd class="status">{{ item.status }}</dd>
+    <dt>Processing</dt><dd class="processing">{{ item.processing_label }}</dd>
+    {% if item.contains_tracked_changes %}<dt>Tracked changes</dt><dd>Contains tracked changes</dd>{% endif %}
     <dt>Package</dt>
     <dd class="package">
       {% if item.is_attachment %}
@@ -38,6 +40,15 @@
   {% if item.needs_client %}<p class="location-note">Set a client to add location</p>{% endif %}
   {% if item.show_download %}
   <p><a class="button" href="{{ url_for('library.download', file_id=item.id) }}">Download original</a></p>
+  {% endif %}
+  {% if item.show_text %}
+  <p><a href="{{ url_for('reading.file_text', file_id=item.id) }}">Open saved text</a></p>
+  {% endif %}
+  {% if item.show_retry %}
+  <form method="post" action="{{ url_for('reading.retry_file', file_id=item.id) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <button type="submit">Retry</button>
+  </form>
   {% endif %}
 </section>
 

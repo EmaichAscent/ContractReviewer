@@ -1,0 +1,550 @@
+"""Local document reading (CLI-US-028 to CLI-US-031).
+
+PDF, Word, Excel, and OCR all run on this server. Nothing here calls an outside
+service, and document text is never written to the application log.
+"""
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import tempfile
+import zipfile
+from pathlib import Path
+from xml.etree import ElementTree as ET
+
+import olefile
+import pdfplumber
+from openpyxl import load_workbook
+from openpyxl.utils import get_column_letter
+from PIL import Image, ImageOps
+from pypdf import PdfReader
+from pypdf.errors import FileNotDecryptedError, PdfReadError
+
+from .olecompound import OleCompound
+
+W_NS = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
+NS_W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+
+
+class ReadFailure(Exception):
+    def __init__(self, reason: str):
+        super().__init__(reason)
+        self.reason = reason
+
+
+class PageRead:
+    def __init__(self, page_number: int, body: str, page_kind: str, cells=None,
+                 ocr_applied: bool = False, ocr_confidence=None, low_quality: bool = False,
+                 rotation: int = 0):
+        self.page_number = page_number
+        self.body = body
+        self.page_kind = page_kind
+        self.cells = cells
+        self.ocr_applied = ocr_applied
+        self.ocr_confidence = ocr_confidence
+        self.low_quality = low_quality
+        self.rotation = rotation
+
+
+class ReadResult:
+    def __init__(self):
+        self.pages: list[PageRead] = []
+        self.tables: list[list[list[str]]] = []
+        self.sheets: list[dict] = []
+        self.hidden_notes: list[str] = []
+        self.contains_tracked_changes = False
+        self.pdf_copy: bytes | None = None
+        self.ocr_chars = 0
+
+
+class DocumentReader:
+    MIN_TEXT = 25
+    OCR_FILE_MIN = 100
+    LOW_QUALITY = 70
+
+    @staticmethod
+    def read(path: Path, original_name: str) -> ReadResult:
+        ext = Path(original_name).suffix.lower()
+        if ext == ".pdf":
+            return DocumentReader._read_pdf(path)
+        if ext == ".docx":
+            return DocumentReader._read_word(path, legacy=False)
+        if ext == ".doc":
+            return DocumentReader._read_word(path, legacy=True)
+        if ext == ".xlsx":
+            return DocumentReader._read_xlsx(path)
+        raise ReadFailure("Corrupt file")
+
+    @staticmethod
+    def _read_pdf(path: Path) -> ReadResult:
+        DocumentReader._pdf_password_or_corrupt(path)
+        result = ReadResult()
+        try:
+            with pdfplumber.open(path) as pdf:
+                if not pdf.pages:
+                    raise ReadFailure("Corrupt file")
+                for index, page in enumerate(pdf.pages, start=1):
+                    body = page.extract_text() or ""
+                    cells = DocumentReader._pdf_cells(page)
+                    kind = "Has text" if DocumentReader._text_len(body) >= DocumentReader.MIN_TEXT else "Needs OCR"
+                    result.pages.append(PageRead(index, body, kind, cells=cells))
+        except ReadFailure:
+            raise
+        except Exception as exc:
+            raise ReadFailure("Corrupt file") from exc
+        DocumentReader._ocr_needed_pages(path, result)
+        return result
+
+    @staticmethod
+    def _pdf_password_or_corrupt(path: Path) -> None:
+        try:
+            reader = PdfReader(str(path))
+            if reader.is_encrypted:
+                try:
+                    opened = reader.decrypt("")
+                except Exception as exc:
+                    raise ReadFailure("Password protected") from exc
+                if opened == 0:
+                    raise ReadFailure("Password protected")
+            _ = len(reader.pages)
+        except ReadFailure:
+            raise
+        except FileNotDecryptedError as exc:
+            raise ReadFailure("Password protected") from exc
+        except (PdfReadError, Exception) as exc:
+            message = str(exc).lower()
+            if "password" in message or "encrypt" in message:
+                raise ReadFailure("Password protected") from exc
+            raise ReadFailure("Corrupt file") from exc
+
+    @staticmethod
+    def _pdf_tables(path: Path) -> list:
+        tables = []
+        try:
+            with pdfplumber.open(path) as pdf:
+                for page in pdf.pages:
+                    for table in page.extract_tables() or []:
+                        tables.append([["" if cell is None else str(cell) for cell in row] for row in table])
+        except Exception:
+            return []
+        return tables
+
+    @staticmethod
+    def _pdf_cells(page) -> list | None:
+        try:
+            tables = page.extract_tables() or []
+        except Exception:
+            return None
+        if not tables:
+            return None
+        return tables
+
+    @staticmethod
+    def _ocr_needed_pages(path: Path, result: ReadResult) -> None:
+        needed = [page for page in result.pages if page.page_kind == "Needs OCR"]
+        if not needed:
+            return
+        images = DocumentReader._render_pages(path, [page.page_number for page in needed])
+        ocr_chars = 0
+        any_ocr = False
+        for page in needed:
+            image = images.get(page.page_number)
+            if image is None:
+                continue
+            text, confidence, rotation = OcrEngine.read_image(image)
+            page.body = text
+            page.ocr_applied = True
+            page.ocr_confidence = confidence
+            page.rotation = rotation
+            page.low_quality = confidence is not None and confidence < DocumentReader.LOW_QUALITY
+            ocr_chars += DocumentReader._text_len(text)
+            any_ocr = True
+        result.ocr_chars = ocr_chars
+        if any_ocr and all(page.ocr_applied or page.page_kind == "Has text" for page in result.pages):
+            whole = sum(DocumentReader._text_len(page.body) for page in result.pages)
+            if whole < DocumentReader.OCR_FILE_MIN and all(page.page_kind == "Needs OCR" for page in result.pages):
+                raise ReadFailure("No text found after OCR")
+
+    @staticmethod
+    def _render_pages(path: Path, numbers: list[int]) -> dict:
+        from pdf2image import convert_from_path
+
+        rendered = {}
+        for number in numbers:
+            try:
+                images = convert_from_path(str(path), first_page=number, last_page=number, dpi=200)
+            except Exception as exc:
+                raise ReadFailure("Corrupt file") from exc
+            if images:
+                rendered[number] = images[0]
+        return rendered
+
+    @staticmethod
+    def _read_word(path: Path, legacy: bool) -> ReadResult:
+        if DocumentReader._office_password(path):
+            raise ReadFailure("Password protected")
+        work = path
+        tmpdir = None
+        try:
+            if legacy:
+                tmpdir = Path(tempfile.mkdtemp(prefix="cli-doc-"))
+                converted = OfficeConvert.to_docx(path, tmpdir)
+                if converted is None:
+                    raise ReadFailure("Corrupt file")
+                work = converted
+            if DocumentReader._office_password(work):
+                raise ReadFailure("Password protected")
+            result = DocumentReader._parse_docx(work)
+            pdf_dir = Path(tempfile.mkdtemp(prefix="cli-pdf-"))
+            try:
+                pdf_path = OfficeConvert.to_pdf(path if not legacy else work, pdf_dir)
+                if pdf_path is None or not pdf_path.exists():
+                    # Convert the original bytes when possible.
+                    pdf_path = OfficeConvert.to_pdf(path, pdf_dir)
+                if pdf_path is None or not pdf_path.exists():
+                    raise ReadFailure("Corrupt file")
+                result.pdf_copy = pdf_path.read_bytes()
+                pdf_pages = DocumentReader._read_pdf(pdf_path)
+                # Page numbers come from the PDF copy. Page text stays the Word text so
+                # deleted tracked changes are not brought back by the PDF conversion.
+                word_tables = result.tables
+                tracked = result.contains_tracked_changes
+                word_body = result.pages[0].body if result.pages else ""
+                result.pages = pdf_pages.pages
+                if result.pages:
+                    result.pages[0].body = word_body or result.pages[0].body
+                    if DocumentReader._text_len(result.pages[0].body) >= DocumentReader.MIN_TEXT:
+                        result.pages[0].page_kind = "Has text"
+                result.tables = word_tables or DocumentReader._pdf_tables(pdf_path)
+                result.contains_tracked_changes = tracked
+                if not result.pages:
+                    raise ReadFailure("Corrupt file")
+            finally:
+                shutil.rmtree(pdf_dir, ignore_errors=True)
+            return result
+        except ReadFailure:
+            raise
+        except Exception as exc:
+            raise ReadFailure("Corrupt file") from exc
+        finally:
+            if tmpdir:
+                shutil.rmtree(tmpdir, ignore_errors=True)
+
+    @staticmethod
+    def _parse_docx(path: Path) -> ReadResult:
+        result = ReadResult()
+        try:
+            with zipfile.ZipFile(path) as archive:
+                xml = archive.read("word/document.xml")
+        except Exception as exc:
+            raise ReadFailure("Corrupt file") from exc
+        try:
+            root = ET.fromstring(xml)
+        except ET.ParseError as exc:
+            raise ReadFailure("Corrupt file") from exc
+        body = root.find("w:body", W_NS)
+        if body is None:
+            raise ReadFailure("Corrupt file")
+        tracked = False
+        texts = []
+        tables = []
+        for child in list(body):
+            tag = child.tag
+            if tag == f"{NS_W}p":
+                text, saw = DocumentReader._paragraph_text(child)
+                tracked = tracked or saw
+                if text:
+                    texts.append(text)
+            elif tag == f"{NS_W}tbl":
+                grid, saw = DocumentReader._table_grid(child)
+                tracked = tracked or saw
+                tables.append(grid)
+        result.tables = tables
+        result.contains_tracked_changes = tracked or DocumentReader._xml_has_tracked(root)
+        # Page text is filled from the PDF copy; keep a fallback body on page 1.
+        fallback = "\n".join(texts)
+        result.pages = [PageRead(1, fallback, "Has text" if DocumentReader._text_len(fallback) >= 25 else "Needs OCR")]
+        return result
+
+    @staticmethod
+    def _xml_has_tracked(root) -> bool:
+        return root.find(".//w:ins", W_NS) is not None or root.find(".//w:del", W_NS) is not None
+
+    @staticmethod
+    def _paragraph_text(node) -> tuple[str, bool]:
+        parts = []
+        tracked = False
+        for child in node.iter():
+            if child.tag == f"{NS_W}del":
+                tracked = True
+            if child.tag == f"{NS_W}ins":
+                tracked = True
+        for child in node:
+            if child.tag == f"{NS_W}del":
+                tracked = True
+                continue
+            if child.tag == f"{NS_W}ins":
+                tracked = True
+                text, saw = DocumentReader._run_text(child)
+                tracked = tracked or saw
+                parts.append(text)
+                continue
+            if child.tag == f"{NS_W}r":
+                parts.append(DocumentReader._run_own_text(child))
+            elif child.tag == f"{NS_W}hyperlink":
+                text, saw = DocumentReader._paragraph_text(child)
+                tracked = tracked or saw
+                parts.append(text)
+        return "".join(parts).strip(), tracked
+
+    @staticmethod
+    def _run_text(node) -> tuple[str, bool]:
+        parts = []
+        tracked = False
+        for child in node:
+            if child.tag == f"{NS_W}del":
+                tracked = True
+                continue
+            if child.tag == f"{NS_W}r":
+                parts.append(DocumentReader._run_own_text(child))
+            else:
+                text, saw = DocumentReader._run_text(child)
+                tracked = tracked or saw
+                parts.append(text)
+        return "".join(parts), tracked
+
+    @staticmethod
+    def _run_own_text(run) -> str:
+        bits = []
+        for child in run:
+            if child.tag == f"{NS_W}t" and child.text:
+                bits.append(child.text)
+            elif child.tag == f"{NS_W}tab":
+                bits.append("\t")
+            elif child.tag in (f"{NS_W}br", f"{NS_W}cr"):
+                bits.append("\n")
+        return "".join(bits)
+
+    @staticmethod
+    def _table_grid(tbl) -> tuple[list[list[str]], bool]:
+        grid = []
+        tracked = False
+        for row in tbl.findall("w:tr", W_NS):
+            cells = []
+            for cell in row.findall("w:tc", W_NS):
+                bits = []
+                for para in cell.findall("w:p", W_NS):
+                    text, saw = DocumentReader._paragraph_text(para)
+                    tracked = tracked or saw
+                    if text:
+                        bits.append(text)
+                cells.append(" ".join(bits))
+            grid.append(cells)
+        return grid, tracked
+
+    @staticmethod
+    def _read_xlsx(path: Path) -> ReadResult:
+        if DocumentReader._office_password(path):
+            raise ReadFailure("Password protected")
+        result = ReadResult()
+        try:
+            book = load_workbook(path, data_only=True, read_only=False)
+        except Exception as exc:
+            message = str(exc).lower()
+            if "password" in message or "encrypt" in message:
+                raise ReadFailure("Password protected") from exc
+            raise ReadFailure("Corrupt file") from exc
+        try:
+            any_data = False
+            for sheet in book.worksheets:
+                hidden = sheet.sheet_state != "visible"
+                if hidden:
+                    result.hidden_notes.append(f"Hidden sheet not read: {sheet.title}")
+                    result.sheets.append({"name": sheet.title, "hidden": True, "grid": None, "merged": []})
+                    continue
+                grid, merged, has_data = DocumentReader._sheet_grid(sheet)
+                if has_data:
+                    any_data = True
+                result.sheets.append({"name": sheet.title, "hidden": False, "grid": grid, "merged": merged})
+            if not any_data:
+                raise ReadFailure("No data found")
+        finally:
+            book.close()
+        # One synthetic page so the text view has something to show.
+        lines = []
+        for sheet in result.sheets:
+            if sheet["hidden"]:
+                continue
+            lines.append(sheet["name"])
+            for row in sheet["grid"] or []:
+                lines.append("\t".join("" if cell is None else str(cell) for cell in row))
+        body = "\n".join(lines)
+        result.pages = [PageRead(1, body, "Has text")]
+        return result
+
+    @staticmethod
+    def _sheet_grid(sheet) -> tuple[list[list], list[str], bool]:
+        merged_ranges = [str(item) for item in sheet.merged_cells.ranges]
+        merged_value = {}
+        for item in sheet.merged_cells.ranges:
+            merged_value[(item.min_row, item.min_col)] = sheet.cell(item.min_row, item.min_col).value
+        max_row = sheet.max_row or 0
+        max_col = sheet.max_column or 0
+        grid = []
+        has_data = False
+        for r in range(1, max_row + 1):
+            row = []
+            for c in range(1, max_col + 1):
+                value = sheet.cell(r, c).value
+                if (r, c) in merged_value:
+                    value = merged_value[(r, c)]
+                elif DocumentReader._in_merge_but_not_origin(sheet, r, c):
+                    value = None
+                if value is not None and str(value).strip() != "":
+                    has_data = True
+                row.append(value)
+            grid.append(row)
+        return grid, merged_ranges, has_data
+
+    @staticmethod
+    def _in_merge_but_not_origin(sheet, row: int, col: int) -> bool:
+        for item in sheet.merged_cells.ranges:
+            if item.min_row <= row <= item.max_row and item.min_col <= col <= item.max_col:
+                return not (row == item.min_row and col == item.min_col)
+        return False
+
+    @staticmethod
+    def source_ref(sheet_name: str, row: int, start_col: int = 1, end_col: int | None = None) -> str:
+        end_col = end_col or start_col
+        return f"{sheet_name}!{get_column_letter(start_col)}{row}:{get_column_letter(end_col)}{row}"
+
+    @staticmethod
+    def _office_password(path: Path) -> bool:
+        with open(path, "rb") as handle:
+            head = handle.read(8)
+        if head.startswith(OleCompound.SIGNATURE):
+            return OleCompound.contains_stream(path, "EncryptedPackage")
+        if head.startswith(b"PK"):
+            try:
+                with zipfile.ZipFile(path) as archive:
+                    names = set(archive.namelist())
+                return "EncryptedPackage" in names
+            except zipfile.BadZipFile:
+                return False
+        try:
+            if olefile.isOleFile(str(path)):
+                return OleCompound.contains_stream(path, "EncryptedPackage")
+        except Exception:
+            return False
+        return False
+
+    @staticmethod
+    def _text_len(body: str) -> int:
+        return len("".join((body or "").split()))
+
+
+class OfficeConvert:
+    @staticmethod
+    def to_pdf(source: Path, out_dir: Path) -> Path | None:
+        return OfficeConvert._convert(source, out_dir, "pdf")
+
+    @staticmethod
+    def to_docx(source: Path, out_dir: Path) -> Path | None:
+        return OfficeConvert._convert(source, out_dir, "docx")
+
+    @staticmethod
+    def _convert(source: Path, out_dir: Path, target: str) -> Path | None:
+        out_dir.mkdir(parents=True, exist_ok=True)
+        profile = Path(tempfile.mkdtemp(prefix="cli-lo-"))
+        env = dict(os.environ)
+        env["HOME"] = str(profile)
+        try:
+            completed = subprocess.run(
+                ["soffice", "--headless", "--norestore", "--nolockcheck",
+                 f"-env:UserInstallation=file://{profile}",
+                 "--convert-to", target, "--outdir", str(out_dir), str(source)],
+                check=False, capture_output=True, env=env, timeout=120)
+        except (subprocess.TimeoutExpired, FileNotFoundError):
+            shutil.rmtree(profile, ignore_errors=True)
+            return None
+        shutil.rmtree(profile, ignore_errors=True)
+        if completed.returncode != 0:
+            return None
+        ext = target.split(":", 1)[0]
+        produced = out_dir / (source.stem + "." + ext)
+        if produced.exists():
+            return produced
+        matches = list(out_dir.glob(f"*.{ext}"))
+        return matches[0] if matches else None
+
+
+class OcrEngine:
+    """Local Tesseract only. English language data is installed with the app."""
+
+    @staticmethod
+    def read_image(image: Image.Image) -> tuple[str, float | None, int]:
+        import pytesseract
+
+        upright, rotation = OcrEngine._upright(image)
+        data = pytesseract.image_to_data(upright, lang="eng", output_type=pytesseract.Output.DICT)
+        words = []
+        confs = []
+        for text, conf in zip(data.get("text", []), data.get("conf", [])):
+            token = (text or "").strip()
+            try:
+                score = float(conf)
+            except (TypeError, ValueError):
+                score = -1
+            if token:
+                words.append(token)
+                if score >= 0:
+                    confs.append(score)
+        body = " ".join(words)
+        confidence = (sum(confs) / len(confs)) if confs else 0.0
+        return body, confidence, rotation
+
+    @staticmethod
+    def _upright(image: Image.Image) -> tuple[Image.Image, int]:
+        import pytesseract
+
+        rotation = 0
+        try:
+            osd = pytesseract.image_to_osd(image)
+            for line in osd.splitlines():
+                if line.startswith("Rotate:"):
+                    rotation = int(line.split(":", 1)[1].strip()) % 360
+        except Exception:
+            rotation = OcrEngine._best_rotation(image)
+        if rotation:
+            # Tesseract reports the clockwise turn needed to stand the page up.
+            # Pillow rotates counter-clockwise, so the sign is reversed.
+            image = image.rotate(-rotation, expand=True)
+        image = ImageOps.exif_transpose(image) or image
+        return image, rotation
+
+    @staticmethod
+    def _best_rotation(image: Image.Image) -> int:
+        import pytesseract
+
+        best_angle = 0
+        best_score = -1.0
+        for angle in (0, 90, 180, 270):
+            candidate = image.rotate(angle, expand=True) if angle else image
+            try:
+                data = pytesseract.image_to_data(candidate, lang="eng", output_type=pytesseract.Output.DICT)
+            except Exception:
+                continue
+            scores = []
+            for conf in data.get("conf", []):
+                try:
+                    score = float(conf)
+                except (TypeError, ValueError):
+                    continue
+                if score >= 0:
+                    scores.append(score)
+            mean = (sum(scores) / len(scores)) if scores else 0.0
+            if mean > best_score:
+                best_score = mean
+                best_angle = angle
+        return best_angle

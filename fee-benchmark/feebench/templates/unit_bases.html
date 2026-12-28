@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}Unit bases{% endblock %}
+{% block content %}
+<h1>Unit bases</h1>
+{% if editable %}
+<section class="card">
+  <h2>Add a unit basis</h2>
+  <form method="post" action="{{ url_for('catalog.add_unit_basis') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label>Name <input name="name" required></label>
+    <button type="submit">Add</button>
+  </form>
+</section>
+{% endif %}
+<table>
+  <thead><tr><th>Order</th><th>Unit basis</th><th>Status</th>{% if editable %}<th>Actions</th>{% endif %}</tr></thead>
+  <tbody>
+  {% for row in rows %}
+    <tr>
+      <td>{{ row.sort_order }}</td>
+      <td>{{ row.name }}</td>
+      <td>{% if row.retired_at %}Retired{% else %}Active{% endif %}</td>
+      {% if editable %}
+      <td>
+        <form method="post" action="{{ url_for('catalog.rename_unit_basis', basis_id=row.id) }}" class="inline">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input name="name" value="{{ row.name }}" aria-label="Rename {{ row.name }}">
+          <button type="submit">Rename</button>
+        </form>
+        {% if not row.retired_at %}
+        <form method="post" action="{{ url_for('catalog.retire_unit_basis', basis_id=row.id) }}" class="inline">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button type="submit">Retire</button>
+        </form>
+        {% endif %}
+      </td>
+      {% endif %}
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endblock %}

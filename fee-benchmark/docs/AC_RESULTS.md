@@ -162,3 +162,97 @@ BUG-038: on HTTPS, Flask-WTF requires a same-origin Referer after the form token
 | BUG-038 | TC-038-3 | Pass | `test_tc_038_3_missing_or_wrong_token_and_a_cross_site_post_are_refused` |
 | BUG-038 | TC-038-4 | Pass | `test_tc_038_4_a_token_from_a_lost_session_is_form_expired_until_reload` |
 | BUG-038 | TC-038-5 | Pass | full suite, including `tests/test_us002_sign_in.py` |
+
+# Release 1A acceptance criteria results (local, made-up data)
+
+Run: `python -m pytest` from `fee-benchmark/` against local PostgreSQL 16, Dec 28, 2026.
+249 passed, 2 skipped, 0 failed. The skipped tests are TC-027-2 and TC-027-7, deferred to Release 1B.
+That count includes every Release 0A and 0B test.
+
+| Story | TC | Result | Test |
+|---|---|---|---|
+| CLI-US-022 | TC-022-1 | Pass | `test_tc_022_1_seeding_once_creates_28_and_a_second_seed_keeps_28` |
+| CLI-US-022 | TC-022-2 | Pass | `test_tc_022_2_admin_adds_per_vehicle_and_it_is_offered_on_a_fee` |
+| CLI-US-022 | TC-022-3 | Pass | `test_tc_022_3_adding_per_hour_again_is_refused_already_exists` |
+| CLI-US-022 | TC-022-4 | Pass | `test_tc_022_4_used_unit_basis_cannot_be_deleted_and_retire_hides_it_from_new_fees` |
+| CLI-US-022 | TC-022-5 | Pass | `test_tc_022_5_reviewer_cannot_change_unit_bases_but_can_read` |
+| CLI-US-022 | TC-022-6 | Pass | `test_tc_022_6_add_rename_and_retire_are_audited_with_old_and_new` |
+| CLI-US-023 | TC-023-1 | Pass | `test_tc_023_1_seed_loads_71_fee_types_in_8_groups` |
+| CLI-US-023 | TC-023-2 | Pass | `test_tc_023_2_running_seed_a_second_time_keeps_71` |
+| CLI-US-023 | TC-023-3 | Pass | `test_tc_023_3_management_fee_and_transition_management_fee_are_separate` |
+| CLI-US-023 | TC-023-4 | Pass | `test_tc_023_4_capital_project_fee_is_tiered_and_holds_no_tier_rows` |
+| CLI-US-023 | TC-023-5 | Pass | `test_tc_023_5_no_seeded_fee_type_holds_a_dollar_amount_or_percentage` |
+| CLI-US-023 | TC-023-6 | Pass | `test_tc_023_6_fee_types_page_shows_groups_in_template_order` |
+| CLI-US-023 | TC-023-7 | Pass | `test_tc_023_7_reviewer_can_view_fee_types_and_cannot_edit` |
+| CLI-US-023 | TC-023-8 | Pass | `test_tc_023_8_empty_group_name_stops_the_whole_seed` |
+| CLI-US-024 | TC-024-1 | Pass | `test_tc_024_1_admin_adds_a_type_and_it_is_selectable_on_fees` |
+| CLI-US-024 | TC-024-2 | Pass | `test_tc_024_2_adding_scans_with_spaces_is_refused` |
+| CLI-US-024 | TC-024-3 | Pass | `test_tc_024_3_renaming_a_linked_type_updates_fees_and_keeps_the_link` |
+| CLI-US-024 | TC-024-4 | Pass | `test_tc_024_4_retire_hides_a_type_from_choices_and_unretire_offers_it_again` |
+| CLI-US-024 | TC-024-5 | Pass | `test_tc_024_5_admin_adds_a_group_and_a_type_can_go_in_it` |
+| CLI-US-024 | TC-024-6 | Pass | `test_tc_024_6_moving_a_linked_type_keeps_fee_links` |
+| CLI-US-024 | TC-024-7 | Pass | `test_tc_024_7_reviewer_add_type_returns_403` |
+| CLI-US-024 | TC-024-8 | Pass | `test_tc_024_8_every_type_and_group_change_is_audited` |
+| CLI-US-024 | TC-024-9 | Pass | `test_tc_024_9_rename_group_keeps_links_and_refuses_duplicate_names` |
+| CLI-US-024 | TC-024-10 | Pass | `test_tc_024_10_retire_group_keeps_types_and_is_not_offered_for_new_types` |
+| CLI-US-024 | TC-024-11 | Pass | `test_tc_024_11_reviewer_cannot_rename_or_retire_a_group` |
+| CLI-US-025 | TC-025-1 | Pass | `test_tc_025_1_admin_adds_certified_mail_to_certified_mailings` |
+| CLI-US-025 | TC-025-2 | Pass | `test_tc_025_2_same_alternate_name_on_a_second_type_is_refused` |
+| CLI-US-025 | TC-025-3 | Pass | `test_tc_025_3_alternate_name_cannot_be_another_fee_type_name` |
+| CLI-US-025 | TC-025-4 | Pass | `test_tc_025_4_normalized_duplicate_alternate_name_is_refused` |
+| CLI-US-025 | TC-025-5 | Pass | `test_tc_025_5_removing_an_alternate_name_keeps_existing_fee_mapping` |
+| CLI-US-025 | TC-025-6 | Pass | `test_tc_025_6_reviewer_cannot_add_an_alternate_name_but_can_view` |
+| CLI-US-025 | TC-025-7 | Pass | `test_tc_025_7_add_and_remove_alternate_names_are_audited` |
+| CLI-US-026 | TC-026-1 | Pass | `test_tc_026_1_new_fee_defaults_to_proposed_and_snapshot_matches` |
+| CLI-US-026 | TC-026-2 | Pass | `test_tc_026_2_editing_a_fee_never_changes_the_as_read_snapshot` |
+| CLI-US-026 | TC-026-3 | Pass | `test_tc_026_3_approved_without_fee_type_is_refused` |
+| CLI-US-026 | TC-026-4 | Pass | `test_tc_026_4_approved_dollar_or_percentage_without_unit_basis_is_refused` |
+| CLI-US-026 | TC-026-5 | Pass | `test_tc_026_5_overlapping_tiers_are_refused` |
+| CLI-US-026 | TC-026-6 | Pass | `test_tc_026_6_negative_amount_is_refused` |
+| CLI-US-026 | TC-026-7 | Pass | `test_tc_026_7_state_change_is_audited_with_actor_and_old_and_new` |
+| CLI-US-026 | TC-026-8 | Pass | `test_tc_026_8_reviewer_delete_does_not_remove_the_fee` |
+| CLI-US-027 | TC-027-1 | Pass | `test_tc_027_1_uploading_a_text_pdf_moves_uploaded_to_reading_to_read` |
+| CLI-US-027 | TC-027-2 | Deferred to 1B | Fee extraction after Read. Not run. |
+| CLI-US-027 | TC-027-3 | Pass | `test_tc_027_3_template_file_shows_not_applicable_and_no_fees` |
+| CLI-US-027 | TC-027-4 | Pass | `test_tc_027_4_password_protected_pdf_fails_with_password_protected` |
+| CLI-US-027 | TC-027-5 | Pass | `test_tc_027_5_failing_step_retries_three_times_two_minutes_apart` |
+| CLI-US-027 | TC-027-6 | Pass | `test_tc_027_6_retry_restarts_from_reading_and_writes_an_audit_entry` |
+| CLI-US-027 | TC-027-7 | Deferred to 1B | Extraction failure reporting. Not run. |
+| CLI-US-027 | TC-027-8 | Pass | `test_tc_027_8_step_over_ten_minutes_fails_timed_out` |
+| CLI-US-027 | TC-027-9 | Pass | `test_tc_027_9_reviewer_and_admin_can_retry` |
+| CLI-US-027 | TC-027-10 | Pass | `test_tc_027_10_read_existing_files_queues_pre_1a_uploaded_rows` |
+| CLI-US-027 | TC-027-11 | Pass | `test_tc_027_11_only_uploaded_files_are_queued` |
+| CLI-US-027 | TC-027-12 | Pass | `test_tc_027_12_zero_uploaded_files_says_nothing_is_waiting` |
+| CLI-US-027 | TC-027-13 | Pass | `test_tc_027_13_reviewer_cannot_read_existing_files` |
+| CLI-US-028 | TC-028-1 | Pass | `test_tc_028_1_twelve_page_pdf_saves_pages_1_to_12` |
+| CLI-US-028 | TC-028-2 | Pass | `test_tc_028_2_mixed_pdf_marks_text_and_needs_ocr` |
+| CLI-US-028 | TC-028-3 | Pass | `test_tc_028_3_hundred_page_text_pdf_finishes_within_60_seconds` |
+| CLI-US-028 | TC-028-4 | Pass | `test_tc_028_4_password_protected_pdf_fails` |
+| CLI-US-028 | TC-028-5 | Pass | `test_tc_028_5_batch_with_one_damaged_pdf_and_two_good_files` |
+| CLI-US-028 | TC-028-6 | Pass | `test_tc_028_6_logs_and_audit_contain_no_document_text` |
+| CLI-US-028 | TC-028-7 | Pass | `test_tc_028_7_unauthenticated_page_text_returns_401` |
+| CLI-US-029 | TC-029-1 | Pass | `test_tc_029_1_docx_table_keeps_4_rows_and_3_columns` |
+| CLI-US-029 | TC-029-2 | Pass | `test_tc_029_2_docx_pdf_copy_exists_and_page_numbers_match` |
+| CLI-US-029 | TC-029-3 | Pass | `test_tc_029_3_legacy_doc_matches_docx_text_and_table` |
+| CLI-US-029 | TC-029-4 | Pass | `test_tc_029_4_tracked_changes_are_read_without_deleted_text` |
+| CLI-US-029 | TC-029-5 | Pass | `test_tc_029_5_password_protected_docx_fails` |
+| CLI-US-029 | TC-029-6 | Pass | `test_tc_029_6_corrupt_doc_fails` |
+| CLI-US-029 | TC-029-7 | Pass | `test_tc_029_7_signed_in_users_can_open_word_text_and_anonymous_gets_401` |
+| CLI-US-030 | TC-030-1 | Pass | `test_tc_030_1_three_sheets_with_one_hidden` |
+| CLI-US-030 | TC-030-2 | Pass | `test_tc_030_2_formula_cells_store_the_saved_cached_result` |
+| CLI-US-030 | TC-030-3 | Pass | `test_tc_030_3_merged_cells_keep_the_value_on_the_top_left` |
+| CLI-US-030 | TC-030-4 | Pass | `test_tc_030_4_empty_workbook_fails_no_data_found` |
+| CLI-US-030 | TC-030-5 | Pass | `test_tc_030_5_password_protected_xlsx_fails` |
+| CLI-US-030 | TC-030-6 | Pass | `test_tc_030_6_sheet_table_view_shows_row_numbers` |
+| CLI-US-030 | TC-030-7 | Pass | `test_tc_030_7_signed_in_users_can_open_sheets_and_anonymous_gets_401` |
+| CLI-US-031 | TC-031-1 | Pass | `test_tc_031_1_five_page_clean_scan_has_at_least_95_percent_word_match` |
+| CLI-US-031 | TC-031-2 | Pass | `test_tc_031_2_thirty_page_scan_finishes_within_10_minutes` |
+| CLI-US-031 | TC-031-3 | Pass | `test_tc_031_3_rotated_pages_are_turned_upright_and_read` |
+| CLI-US-031 | TC-031-4 | Pass | `test_tc_031_4_low_confidence_page_is_marked_low_quality` |
+| CLI-US-031 | TC-031-5 | Pass | `test_tc_031_5_whole_file_under_100_characters_fails_no_text_after_ocr` |
+| CLI-US-031 | TC-031-6 | Pass | `test_tc_031_6_handwriting_is_absent_and_page_is_low_quality` |
+| CLI-US-031 | TC-031-7 | Pass | `test_tc_031_7_ocr_makes_zero_outside_network_calls` |
+| CLI-US-031 | TC-031-8 | Pass | `test_tc_031_8_signed_in_users_can_open_ocr_text_and_anonymous_gets_401` |
+| CLI-US-004 | TC-004-2 | Pass | `test_tc_004_2_reviewer_gets_403_on_every_1a_edit_route` |
+| CLI-US-004 | TC-004-3 | Pass | `test_tc_004_3_admin_gets_success_on_the_same_1a_edit_routes` |
+| CLI-US-004 | TC-004-6 | Pass | `test_tc_004_6_every_new_1a_route_declares_a_role` |

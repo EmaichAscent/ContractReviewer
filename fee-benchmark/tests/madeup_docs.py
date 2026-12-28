@@ -1,0 +1,351 @@
+"""Programmatically generated made-up documents for Release 1A tests.
+
+Nothing here is a real agreement. Names, fees, and sentences are invented.
+"""
+from __future__ import annotations
+
+import io
+import struct
+import zipfile
+from pathlib import Path
+
+from PIL import Image, ImageDraw, ImageFont
+from pypdf import PdfReader, PdfWriter
+from reportlab.lib.pagesizes import letter
+from reportlab.lib.utils import ImageReader
+from reportlab.pdfgen import canvas
+
+
+WORDS = [
+    "Maple", "Harbor", "Community", "Association", "sample", "fee", "schedule",
+    "for", "made", "up", "testing", "only", "and", "not", "a", "real", "contract",
+]
+
+
+class MadeUpDocs:
+    @staticmethod
+    def text_pdf(pages: int = 1, prefix: str = "Made-up page") -> bytes:
+        buf = io.BytesIO()
+        pdf = canvas.Canvas(buf, pagesize=letter)
+        for number in range(1, pages + 1):
+            pdf.setFont("Times-Roman", 14)
+            pdf.drawString(72, 720, f"{prefix} {number} of {pages}.")
+            pdf.drawString(72, 700, "Maple Harbor Community Association sample fee schedule.")
+            pdf.drawString(72, 680, "This sentence exists only so the page has enough letters.")
+            pdf.showPage()
+        pdf.save()
+        return buf.getvalue()
+
+    @staticmethod
+    def password_pdf(password: str = "made-up-secret") -> bytes:
+        raw = MadeUpDocs.text_pdf(1, "Locked page")
+        reader = PdfReader(io.BytesIO(raw))
+        writer = PdfWriter()
+        writer.append(reader)
+        writer.encrypt(password)
+        out = io.BytesIO()
+        writer.write(out)
+        return out.getvalue()
+
+    @staticmethod
+    def corrupt_pdf() -> bytes:
+        return b"%PDF-1.4\nthis is not a readable made-up pdf\n"
+
+    @staticmethod
+    def image_pdf(pages: int = 1, text: str = "Maple Harbor scanned fee page",
+                  rotate: int = 0, handwriting: bool = False, faint: bool = False) -> bytes:
+        images = []
+        for number in range(1, pages + 1):
+            images.append(MadeUpDocs._scan_image(f"{text} {number}", rotate, handwriting, faint))
+        raw = MadeUpDocs._images_to_pdf(images)
+        if not rotate:
+            return raw
+        reader = PdfReader(io.BytesIO(raw))
+        writer = PdfWriter()
+        for page in reader.pages:
+            page.rotate(rotate)
+            writer.add_page(page)
+        out = io.BytesIO()
+        writer.write(out)
+        return out.getvalue()
+
+    @staticmethod
+    def mixed_pdf() -> bytes:
+        text = MadeUpDocs.text_pdf(3, "Text page")
+        scan = MadeUpDocs.image_pdf(2, "Image only page")
+        writer = PdfWriter()
+        writer.append(PdfReader(io.BytesIO(text)))
+        writer.append(PdfReader(io.BytesIO(scan)))
+        out = io.BytesIO()
+        writer.write(out)
+        return out.getvalue()
+
+    @staticmethod
+    def blank_scan_pdf() -> bytes:
+        image = Image.new("RGB", (800, 1000), "white")
+        return MadeUpDocs._images_to_pdf([image])
+
+    @staticmethod
+    def _scan_image(text: str, rotate: int, handwriting: bool, faint: bool) -> Image.Image:
+        image = Image.new("RGB", (1200, 1600), "white")
+        draw = ImageDraw.Draw(image)
+        try:
+            font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 48)
+        except OSError:
+            font = ImageFont.load_default()
+        fill = (180, 180, 180) if faint else (0, 0, 0)
+        if handwriting:
+            # Printed context so the file still has readable letters, plus strokes
+            # that are not the made-up handwritten words.
+            draw.text((80, 120), "Printed made-up heading for the association scan page.", fill=fill, font=font)
+            draw.text((80, 180), "These printed letters keep the page above the empty-scan limit.", fill=fill, font=font)
+            for i in range(28):
+                x = 80 + (i * 37) % 900
+                y = 280 + (i * 53) % 900
+                draw.arc((x, y, x + 90, y + 40), 20, 200, fill=(40, 40, 40), width=3)
+                draw.line((x, y + 20, x + 70, y + 55), fill=(30, 30, 30), width=2)
+        else:
+            draw.text((80, 200), text, fill=fill, font=font)
+            draw.text((80, 280), "Sample association scan for local OCR testing.", fill=fill, font=font)
+            draw.text((80, 360), "No real client information appears in this made-up page.", fill=fill, font=font)
+            draw.text((80, 440), "The letters are printed clearly so local OCR can read them.", fill=fill, font=font)
+        return image
+
+    @staticmethod
+    def _images_to_pdf(images: list[Image.Image]) -> bytes:
+        buf = io.BytesIO()
+        pdf = canvas.Canvas(buf, pagesize=letter)
+        for image in images:
+            tmp = io.BytesIO()
+            image.save(tmp, format="PNG")
+            tmp.seek(0)
+            pdf.drawImage(ImageReader(tmp), 36, 36, width=540, height=720, preserveAspectRatio=True, mask="auto")
+            pdf.showPage()
+        pdf.save()
+        return buf.getvalue()
+
+    @staticmethod
+    def docx_table() -> bytes:
+        from docx import Document
+
+        doc = Document()
+        doc.add_paragraph("Maple Harbor made-up fee table for testing.")
+        table = doc.add_table(rows=4, cols=3)
+        values = [
+            ["Fee", "Amount", "Unit"],
+            ["Management fee", "100", "Per month"],
+            ["Tech fee", "25", "Per month"],
+            ["Scan fee", "2", "Per page"],
+        ]
+        for r, row in enumerate(values):
+            for c, value in enumerate(row):
+                table.cell(r, c).text = value
+        buf = io.BytesIO()
+        doc.save(buf)
+        return buf.getvalue()
+
+    @staticmethod
+    def html_table() -> str:
+        return """<html><body>
+<p>Maple Harbor made-up fee table for testing.</p>
+<table border="1">
+<tr><td>Fee</td><td>Amount</td><td>Unit</td></tr>
+<tr><td>Management fee</td><td>100</td><td>Per month</td></tr>
+<tr><td>Tech fee</td><td>25</td><td>Per month</td></tr>
+<tr><td>Scan fee</td><td>2</td><td>Per page</td></tr>
+</table>
+</body></html>"""
+
+    @staticmethod
+    def office_from_html(target: str) -> bytes:
+        import tempfile
+        from feebench.reading import OfficeConvert
+
+        with tempfile.TemporaryDirectory() as folder:
+            src = Path(folder) / "table.html"
+            src.write_text(MadeUpDocs.html_table(), encoding="utf-8")
+            filt = "doc:MS Word 97" if target == "doc" else "docx:Office Open XML Text"
+            converted = OfficeConvert._convert(src, Path(folder) / "out", filt)
+            if converted is None:
+                raise RuntimeError("LibreOffice could not build the made-up Word file")
+            return converted.read_bytes()
+
+    @staticmethod
+    def docx_plain(text: str = "Maple Harbor made-up agreement text for page matching.") -> bytes:
+        from docx import Document
+
+        doc = Document()
+        doc.add_paragraph(text)
+        doc.add_paragraph("Second paragraph so the Word file has enough letters to read.")
+        buf = io.BytesIO()
+        doc.save(buf)
+        return buf.getvalue()
+
+    @staticmethod
+    def docx_tracked() -> bytes:
+        document = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    <w:p><w:r><w:t>Visible made-up sentence for the association.</w:t></w:r></w:p>
+    <w:p>
+      <w:ins w:id="1" w:author="Tester" w:date="2026-01-01T00:00:00Z">
+        <w:r><w:t>Inserted made-up fee line.</w:t></w:r>
+      </w:ins>
+    </w:p>
+    <w:p>
+      <w:del w:id="2" w:author="Tester" w:date="2026-01-01T00:00:00Z">
+        <w:r><w:delText>Deleted made-up fee line.</w:delText></w:r>
+      </w:del>
+    </w:p>
+  </w:body>
+</w:document>
+"""
+        return MadeUpDocs._docx_from_document_xml(document)
+
+    @staticmethod
+    def _docx_from_document_xml(document_xml: str) -> bytes:
+        content_types = """<?xml version="1.0" encoding="UTF-8"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+</Types>"""
+        rels = """<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+</Relationships>"""
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as archive:
+            archive.writestr("[Content_Types].xml", content_types)
+            archive.writestr("_rels/.rels", rels)
+            archive.writestr("word/document.xml", document_xml)
+        return buf.getvalue()
+
+    @staticmethod
+    def xlsx_three_sheets() -> bytes:
+        from openpyxl import Workbook
+
+        book = Workbook()
+        first = book.active
+        first.title = "Fees"
+        first["A1"] = "Fee"
+        first["B1"] = "Amount"
+        first["A4"] = "Management fee"
+        first["B4"] = 100
+        first["C4"] = "Per month"
+        first["D4"] = "Maple"
+        second = book.create_sheet("Notes")
+        second["A1"] = "Made-up note"
+        hidden = book.create_sheet("Secret")
+        hidden["A1"] = "Hidden made-up value"
+        hidden.sheet_state = "hidden"
+        buf = io.BytesIO()
+        book.save(buf)
+        return buf.getvalue()
+
+    @staticmethod
+    def xlsx_formula() -> bytes:
+        from openpyxl import Workbook
+
+        book = Workbook()
+        sheet = book.active
+        sheet.title = "Calc"
+        sheet["A1"] = 10
+        sheet["A2"] = 15
+        sheet["A3"] = "=A1+A2"
+        buf = io.BytesIO()
+        book.save(buf)
+        raw = buf.getvalue()
+        return MadeUpDocs._recalc_xlsx(raw)
+
+    @staticmethod
+    def xlsx_merged() -> bytes:
+        from openpyxl import Workbook
+
+        book = Workbook()
+        sheet = book.active
+        sheet.title = "Merged"
+        sheet["A1"] = "Merged made-up heading"
+        sheet.merge_cells("A1:C1")
+        sheet["A2"] = "Row two"
+        buf = io.BytesIO()
+        book.save(buf)
+        return buf.getvalue()
+
+    @staticmethod
+    def xlsx_empty() -> bytes:
+        from openpyxl import Workbook
+
+        book = Workbook()
+        book.active.title = "Empty"
+        buf = io.BytesIO()
+        book.save(buf)
+        return buf.getvalue()
+
+    @staticmethod
+    def encrypted_office() -> bytes:
+        return CfbOneStream.build("EncryptedPackage", b"made-up-encrypted-package")
+
+    @staticmethod
+    def corrupt_doc() -> bytes:
+        from ole_sample import OleSample
+
+        # A compound file named as Word, but not a readable Word document.
+        return OleSample.doc(b"made-up-corrupt-not-a-word-document")
+
+    @staticmethod
+    def _recalc_xlsx(raw: bytes) -> bytes:
+        import tempfile
+        from feebench.reading import OfficeConvert
+
+        with tempfile.TemporaryDirectory() as folder:
+            src = Path(folder) / "formula.xlsx"
+            src.write_bytes(raw)
+            out = Path(folder) / "out"
+            converted = OfficeConvert._convert(src, out, "xlsx")
+            if converted and converted.exists():
+                return converted.read_bytes()
+        return raw
+
+
+class CfbOneStream:
+    """A tiny OLE compound file with one named stream, used as a made-up password-protected Office file."""
+
+    @staticmethod
+    def build(name: str, payload: bytes) -> bytes:
+        sector = 512
+        payload = payload + b"\x00" * ((sector - (len(payload) % sector)) % sector)
+        if not payload:
+            payload = b"\x00" * sector
+        # sectors: 0 FAT, 1 directory, 2+ data
+        data_sectors = len(payload) // sector
+        fat = [0xFFFFFFFD, 0xFFFFFFFE]  # FATSECT, ENDOFCHAIN for directory
+        for i in range(data_sectors):
+            fat.append(0xFFFFFFFE if i == data_sectors - 1 else 3 + i)
+        while len(fat) < sector // 4:
+            fat.append(0xFFFFFFFF)
+        header = bytearray(sector)
+        header[0:8] = b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1"
+        struct.pack_into("<HHHHHH", header, 24, 0x003E, 3, 0xFFFE, 9, 6, 0)
+        struct.pack_into("<IIIIIIII", header, 40, 0, 1, 1, 0, 4096, 0xFFFFFFFE, 0, 0xFFFFFFFE)
+        struct.pack_into("<I", header, 76, 0)  # first FAT sector
+        for i in range(1, 109):
+            struct.pack_into("<I", header, 76 + 4 * i, 0xFFFFFFFF)
+        directory = bytearray(sector)
+        CfbOneStream._dir_entry(directory, 0, "Root Entry", 5, child=1)
+        CfbOneStream._dir_entry(directory, 1, name, 2, start=2, size=len(payload))
+        fat_bytes = b"".join(struct.pack("<I", value) for value in fat)
+        return bytes(header) + fat_bytes + bytes(directory) + payload
+
+    @staticmethod
+    def _dir_entry(directory: bytearray, index: int, name: str, kind: int,
+                   child: int = 0xFFFFFFFF, start: int = 0xFFFFFFFE, size: int = 0) -> None:
+        offset = index * 128
+        encoded = name.encode("utf-16le") + b"\x00\x00"
+        directory[offset:offset + len(encoded)] = encoded
+        struct.pack_into("<H", directory, offset + 64, len(encoded))
+        directory[offset + 66] = kind
+        directory[offset + 67] = 1
+        struct.pack_into("<III", directory, offset + 68, 0xFFFFFFFF, 0xFFFFFFFF, child)
+        struct.pack_into("<I", directory, offset + 116, start)
+        struct.pack_into("<I", directory, offset + 120, size)

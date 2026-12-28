@@ -53,6 +53,9 @@ class FileKind:
                 return False
             return OleCompound.contains_stream(path, "WordDocument")
         if ext in (".docx", ".xlsx"):
+            if head.startswith(OleCompound.SIGNATURE):
+                # Password-protected Office files are OLE packages, not zip archives.
+                return OleCompound.contains_stream(path, "EncryptedPackage")
             if not head.startswith((b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08")):
                 return False
             try:

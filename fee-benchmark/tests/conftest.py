@@ -90,7 +90,9 @@ def truncate_all(owner_engine):
     with owner_engine.begin() as conn:
         conn.execute(text("SET LOCAL session_replication_role = replica"))  # skip the audit no-truncate trigger
         conn.execute(text("""TRUNCATE audit_log, user_sessions, set_password_links, login_throttle, app_settings,
-                                      age_flag_runs, stored_files, clients, users RESTART IDENTITY CASCADE"""))
+                                      age_flag_runs, file_processing_events, file_pages, file_tables, file_sheets,
+                                      fee_tiers, fees, fee_type_aliases, fee_types, fee_groups, unit_bases,
+                                      stored_files, clients, users RESTART IDENTITY CASCADE"""))
 
 
 @pytest.fixture
@@ -103,6 +105,9 @@ def app(test_db, owner_engine, tmp_path, clock):
     truncate_all(owner_engine)
     a = build_app(test_db[0], "test", tmp_path / "storage", clock=clock)
     yield a
+    worker = a.extensions.get("feebench_worker")
+    if worker:
+        worker.stop()
     a.extensions["feebench_engine"].dispose()
 
 

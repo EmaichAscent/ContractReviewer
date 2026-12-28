@@ -430,6 +430,8 @@ class UploadService:
                               h=written.sha256, k=written.key, u=actor["id"], t=now())
                     audit.record(conn, action="file.upload", object_type="file", object_id=row["id"], actor=actor,
                                  new={"name": clean, "size_bytes": written.size, "sha256": written.sha256})
+                    from .processing import Processing
+                    Processing.queue_upload(conn, row["id"])
                 except Exception:
                     ObjectStore.discard(root, written.key)
                     raise
@@ -557,6 +559,8 @@ class LibraryFiles:
             audit.record(conn, action="file.classify", object_type="file", object_id=row["id"], actor=actor,
                          old={"classification": Classification.label(row["classification"])},
                          new={"classification": Classification.label(slug)})
+            from .processing import Processing
+            Processing.after_classify(conn, row["id"])
         return Result(True, "Saved")
 
     @staticmethod
@@ -682,6 +686,7 @@ class LibraryCatalog:
     BASE = """
         SELECT f.id, f.original_name, f.size_bytes, f.sha256, f.uploaded_at, f.removed_at,
                f.classification, f.attached_to, f.package_role, f.age_flag,
+               f.processing_status, f.failure_reason, f.contains_tracked_changes, f.hidden_sheet_notes,
                f.contract_date, f.contract_year, f.contract_precision, f.contract_date_type, f.client_id,
                u.email AS uploaded_by_email,
                p.original_name AS parent_name, p.classification AS parent_classification,
@@ -805,6 +810,14 @@ class LibraryCatalog:
             "age_label": AgeFlag.label(age),
             "age_flag": age,
             "status": "Removed" if row["removed_at"] else "Uploaded",
+            "processing_status": row.get("processing_status") or "Uploaded",
+            "processing_label": (
+                f"Failed: {row['failure_reason']}" if (row.get("processing_status") == "Failed" and row.get("failure_reason"))
+                else (row.get("processing_status") or "Uploaded")
+            ),
+            "failure_reason": row.get("failure_reason"),
+            "contains_tracked_changes": bool(row.get("contains_tracked_changes")),
+            "hidden_sheet_notes": row.get("hidden_sheet_notes") or "",
             "removed": row["removed_at"] is not None,
             "indent": indent,
             "role_label": PackageRole.label(row["package_role"]),
@@ -877,6 +890,9 @@ class LibraryCatalog:
         item["show_remove"] = active
         item["show_restore"] = not active
         item["show_download"] = active
+        item["show_retry"] = active and item.get("processing_status") == "Failed"
+        item["show_text"] = active and item.get("processing_status") in (
+            "Read", "Extracting", "Extracted", "Not applicable")
         return item
 
     @staticmethod

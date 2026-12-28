@@ -8,6 +8,7 @@
   python manage.py restore-test BACKUP_DIR # needs RESTORE_DATABASE_URL, RESTORE_STORAGE_DIR (empty, separate)
   python manage.py recalculate-age-flags   # monthly older-than-5-years refresh. Schedule: 00:05 ET on the 1st.
                                            # Not installed on Railway. Run it only when that schedule is approved.
+  python manage.py seed-lists              # idempotent unit-basis and fee-type seed from seed/*.csv
 """
 import json
 import os
@@ -49,6 +50,15 @@ def main(argv):
         count = ops.recalculate_age_flags(need("MIGRATION_DATABASE_URL"))
         print(f"Schedule: {AgeFlagJob.SCHEDULE}. Not installed on Railway.")
         print(f"Newly flagged: {count}")
+    elif cmd == "seed-lists":
+        from sqlalchemy import create_engine
+        from feebench.config import normalize_db_url
+        from feebench.seedload import SeedLoader
+        eng = create_engine(normalize_db_url(need("MIGRATION_DATABASE_URL")), future=True)
+        with eng.begin() as conn:
+            counts = SeedLoader.seed_all(conn)
+        eng.dispose()
+        print(f"Unit bases: {counts['unit_bases']}; fee types: {counts['fee_types']}")
     else:
         sys.exit(__doc__)
 

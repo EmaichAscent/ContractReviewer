@@ -5,7 +5,8 @@ database, storage or config with the existing ContractReviewer app at the repo r
 (`app.py`, `Dockerfile`, `Procfile`) or with Cam Ascent. CLI IDs only (CLI-EP-## / CLI-US-###).
 
 Release 0A: CLI-US-001 to CLI-US-006, accounts and access.
-Release 0B (this branch): CLI-US-008 to CLI-US-017 and CLI-US-021, the document library.
+Release 0B: CLI-US-008 to CLI-US-017 and CLI-US-021, the document library.
+Release 1A (this branch): CLI-US-022 to CLI-US-031, fee types, fee records, and local document reading.
 The older-than-5-years flag refreshes monthly (`manage.py recalculate-age-flags`,
 00:05 ET on the 1st) and whenever a contract date is saved. That command is not
 scheduled on Railway.
@@ -34,7 +35,7 @@ export TEST_PG_ADMIN_URL=postgresql+psycopg://postgres@localhost:5432/postgres  
 # Run the app (development, made-up data only)
 createdb cli_fb_dev
 export APP_ENV=development MIGRATION_DATABASE_URL=postgresql://postgres@localhost:5432/cli_fb_dev
-.venv/bin/python manage.py migrate
+.venv/bin/python manage.py migrate   # also seeds unit bases and fee types
 APP_DB_PASSWORD='<random 24+ chars>' .venv/bin/python manage.py set-app-role-password
 INITIAL_ADMIN_EMAIL=andrea@example.test INITIAL_ADMIN_NAME=Andrea \
   INITIAL_ADMIN_PASSWORD='<12+ chars>' .venv/bin/python manage.py seed-admin

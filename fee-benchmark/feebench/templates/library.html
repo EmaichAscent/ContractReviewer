@@ -2,6 +2,20 @@
 {% block title %}Library{% endblock %}
 {% block content %}
 <h1>Library</h1>
+{% if me.role == 'admin' %}
+<section class="card" id="read-existing">
+  <h2>Read existing files</h2>
+  {% if waiting %}
+  <p>{{ waiting }} file{{ '' if waiting == 1 else 's' }} waiting to be read.</p>
+  <form method="post" action="{{ url_for('reading.read_existing') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <button type="submit">Read existing files</button>
+  </form>
+  {% else %}
+  <p>There are no files waiting to be read.</p>
+  {% endif %}
+</section>
+{% endif %}
 <section class="card" id="upload-form-card">
   <h2>Upload</h2>
   <form id="upload-form" method="post" action="{{ url_for('library.upload') }}" enctype="multipart/form-data" data-api="{{ url_for('library.upload_api') }}">
@@ -95,6 +109,7 @@
       <th>Contract date</th>
       <th>Older-than-5-years flag</th>
       <th>Status</th>
+      <th>Processing</th>
     </tr>
   </thead>
   <tbody>
@@ -123,6 +138,7 @@
         </form>
         {% endif %}
       </td>
+      <td class="processing">{{ row.processing_label }}</td>
     </tr>
   {% endfor %}
   </tbody>

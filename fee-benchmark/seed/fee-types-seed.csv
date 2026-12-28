@@ -1,0 +1,72 @@
+sort_order,group,fee_type,unit_basis_note_from_exhibit_a
+1,Core fees,Management fee,
+2,Core fees,Association portal access,
+3,Core fees,Tech fee,
+4,Delinquency processing (charged to owner),Reminder notice / late letter,Charged to owner
+5,Delinquency processing (charged to owner),Demand letter / demand accounting,Charged to owner
+6,Delinquency processing (charged to owner),Transition collection file to legal,Charged to owner
+7,Delinquency processing (charged to owner),Non-sufficient funds check,Charged to owner
+8,Delinquency processing (charged to owner),Payment plan processing,"Per month, charged to owner"
+9,Delinquency processing (charged to owner),Address verification,Charged to owner
+10,Delinquency processing (charged to owner),Bankruptcy notice processing,
+11,Delinquency processing (charged to owner),Bill to owner letter,Letter for expense to unit paid by association
+12,Office/Systems/Administrative,Certified mailings,Per letter
+13,Office/Systems/Administrative,Drafting / community mailings,Per unit plus mailing costs
+14,Office/Systems/Administrative,Scans,Per page
+15,Office/Systems/Administrative,Copies,
+16,Office/Systems/Administrative,Color copies,
+17,Office/Systems/Administrative,Envelopes,"Per envelope, by size"
+18,Office/Systems/Administrative,Coupon books,Per book
+19,Office/Systems/Administrative,Statements,"Per statement, extra for inserts"
+20,Office/Systems/Administrative,Electronic statements,Per statement
+21,Office/Systems/Administrative,AP invoice and processing,"Per invoice (labor, printing, mailing)"
+22,Office/Systems/Administrative,Rush mailing,
+23,Office/Systems/Administrative,Violation notices,
+24,Office/Systems/Administrative,Architectural processing,
+25,Office/Systems/Administrative,Storage of physical records,Per archive box/month (plus transport fee)
+26,Office/Systems/Administrative,Virtual storage and backup,Per unit/month
+27,Office/Systems/Administrative,1099 processing,Per 1099
+28,Office/Systems/Administrative,Financial reviews / compilations / audit coordination,Document prep and audit coordination
+29,Office/Systems/Administrative,Access system software administration,"Per system/month (DoorKing, etc.)"
+30,Office/Systems/Administrative,Manage and distribute keys/fobs/cards/openers,Per item
+31,Additional services,Additional board / other meetings,Plus document prep and travel time
+32,Additional services,Meeting minutes draft and publish,Per meeting
+33,Additional services,Compliance hearing notice,Per notice
+34,Additional services,Electronic voting,Per unit plus hourly setup (no mailings)
+35,Additional services,Unscheduled / additional site visits,"Plus travel time (1.5x after hours, weekends)"
+36,Additional services,Custom reports,
+37,Additional services,Special projects,
+38,Additional services,Warranty work,
+39,Additional services,Additional records tracking,Per unit/month
+40,Additional services,Legal assistance / court / depositions / litigation,Per hour plus travel and expenses
+41,Additional services,Governing document revisions,
+42,Additional services,Insurance claim management,Per claim
+43,Additional services,New bank loan administration,Based on loan amount
+44,Additional services,Additional bank account management,Per account/month
+45,Additional services,Investment accounts purchase/redemption,Per transaction
+46,Additional services,Out-of-cycle / expedited check processing,Per check
+47,Additional services,Purchase on manager credit card / procurement,
+48,Additional services,Misc. supplies,
+49,Additional services,Special assessment setup/management/accounting,Per unit/month (with a minimum)
+50,Additional services,Non-assessment additional billings,"Per owner billing (utility, etc.)"
+51,Additional services,Payment at office / manual deposits,Per payment
+52,Additional services,Additional RFPs,
+53,Additional services,After-hours non-emergency calls,Per call
+54,Additional services,"Employee services, payroll and HR administration",Addendum required
+55,Additional services,Background checks,
+56,Additional services,Rental tracking,
+57,Capital project coordination (tiered),Capital project coordination fee,"% of project: $5-25k 10%, $25-50k 8%, $50-100k 6%, $100-200k 5%, $200-300k 3.5%, $300k-1M 3%, $1M+ 2.5%. Reduced 60% if an architect/engineer bids and manages the project"
+58,Employee hourly rates,Administrative,Per hour
+59,Employee hourly rates,Accounting,Per hour
+60,Employee hourly rates,Manager,Per hour
+61,Employee hourly rates,Regional manager / supervisor,Per hour
+62,Employee hourly rates,Executive,Per hour
+63,Employee hourly rates,Maintenance,Per hour
+64,Ownership transfers,Estoppel / resale certificates,
+65,Ownership transfers,Condo questionnaires,
+66,Ownership transfers,Transfer fees,
+67,Ownership transfers,Rush fees,
+68,Transition,One-time setup fee,One time
+69,Transition,Transition from prior management,
+70,Transition,One-time off-boarding transition,One time
+71,Transition,Management fee (transition),

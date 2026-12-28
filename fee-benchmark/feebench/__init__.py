@@ -1,6 +1,8 @@
 """CLI Contract Review fee-benchmark app (separate from the existing ContractReviewer app and from Cam Ascent)."""
 from __future__ import annotations
 
+import logging
+
 from flask import Flask, Response, jsonify, render_template, request
 from flask_wtf.csrf import CSRFError, CSRFProtect
 from sqlalchemy.exc import SQLAlchemyError
@@ -19,6 +21,10 @@ csrf = CSRFProtect()
 
 def create_app(settings: Settings | None = None, extra_blueprints=(), **config_overrides) -> Flask:
     settings = settings or Settings.from_env()
+    # Third-party PDF parsers log page content at DEBUG. Keep document text out of app logs.
+    for name in ("pdfminer", "pdfminer.psparser", "pdfminer.pdfinterp", "pdfminer.pdfdocument",
+                 "pdfminer.pdfpage", "pdfplumber", "PIL"):
+        logging.getLogger(name).setLevel(logging.WARNING)
     app = Flask(__name__)
     app.config.update(
         SETTINGS=settings,
@@ -52,11 +58,31 @@ def create_app(settings: Settings | None = None, extra_blueprints=(), **config_o
     access.install(app)
     csrf.init_app(app)
 
-    from .views import admin_stubs, audit_views, auth_views, clients, health, library, users
+    from .views import admin_stubs, audit_views, auth_views, catalog, clients, fees, health, library, reading, users
 
     for bp in (auth_views.bp, library.bp, clients.bp, users.bp, audit_views.bp, admin_stubs.bp, health.bp,
-               *extra_blueprints):
+               catalog.bp, fees.bp, reading.bp, *extra_blueprints):
         app.register_blueprint(bp)
+
+    from .processing import ProcessingWorker
+    from .seedload import SeedLoader
+    try:
+        with engine.begin() as conn:
+            SeedLoader.seed_all(conn)
+    except Exception:
+        app.logger.exception("seed failed")
+    worker = ProcessingWorker(app)
+    app.extensions["feebench_worker"] = worker
+    original_dispose = engine.dispose
+
+    def _dispose(*args, **kwargs):
+        worker.stop()
+        return original_dispose(*args, **kwargs)
+
+    engine.dispose = _dispose
+    # Tests drain the reader themselves so TRUNCATE cannot deadlock with the worker.
+    if not app.config.get("TESTING") or app.config.get("START_READER"):
+        worker.start()
 
     app.config["ROLE_TABLE"] = access.role_table(app)
     missing = access.undeclared_routes(app)

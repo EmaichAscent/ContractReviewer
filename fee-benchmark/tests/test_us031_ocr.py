@@ -1,0 +1,90 @@
+"""CLI-US-031: OCR for image-only scanned pages."""
+import socket
+import time
+
+from madeup_docs import MadeUpDocs
+from readhelp import drain, file_row, pages, store
+
+
+def _words(text):
+    return [token.casefold() for token in (text or "").replace(".", " ").split() if token]
+
+
+def test_tc_031_1_five_page_clean_scan_has_at_least_95_percent_word_match(admin_client, app, owner_engine):
+    expected = "Maple Harbor scanned fee page"
+    file_id = store(admin_client, "scan5.pdf", MadeUpDocs.image_pdf(5, expected))
+    drain(app)
+    saved = pages(owner_engine, file_id)
+    assert len(saved) == 5
+    wanted = _words(expected + " Sample association scan for local OCR testing. No real client information appears in this made-up page.")
+    got = _words(" ".join(row["body"] for row in saved))
+    hits = sum(1 for word in wanted if word in got)
+    assert hits / len(wanted) >= 0.95
+
+
+def test_tc_031_2_thirty_page_scan_finishes_within_10_minutes(admin_client, app, owner_engine):
+    file_id = store(admin_client, "scan30.pdf", MadeUpDocs.image_pdf(30, "Thirty page scan"))
+    started = time.monotonic()
+    drain(app)
+    assert time.monotonic() - started < 600
+    assert file_row(owner_engine, file_id)["processing_status"] == "Read"
+    assert len(pages(owner_engine, file_id)) == 30
+
+
+def test_tc_031_3_rotated_pages_are_turned_upright_and_read(admin_client, app, owner_engine):
+    for angle in (90, 180, 270):
+        file_id = store(admin_client, f"rot{angle}.pdf",
+                        MadeUpDocs.image_pdf(1, "Upright made-up scan", rotate=angle))
+        drain(app)
+        body = pages(owner_engine, file_id)[0]["body"].casefold()
+        assert "upright" in body or "scan" in body
+
+
+def test_tc_031_4_low_confidence_page_is_marked_low_quality(admin_client, app, owner_engine):
+    file_id = store(admin_client, "faint.pdf", MadeUpDocs.image_pdf(1, "Faint scan", faint=True, handwriting=True))
+    drain(app)
+    saved = pages(owner_engine, file_id)
+    assert saved
+    page = saved[0]
+    assert page["low_quality"] is True
+    view = admin_client.get(f"/files/{file_id}/pages/1")
+    assert b"Low-quality text" in view.data
+
+
+def test_tc_031_5_whole_file_under_100_characters_fails_no_text_after_ocr(admin_client, app, owner_engine):
+    file_id = store(admin_client, "blank.pdf", MadeUpDocs.blank_scan_pdf())
+    drain(app)
+    row = file_row(owner_engine, file_id)
+    assert row["failure_reason"] == "No text found after OCR"
+
+
+def test_tc_031_6_handwriting_is_absent_and_page_is_low_quality(admin_client, app, owner_engine):
+    file_id = store(admin_client, "hand.pdf", MadeUpDocs.image_pdf(1, handwriting=True))
+    drain(app)
+    page = pages(owner_engine, file_id)[0]
+    assert "handwritten" not in page["body"].casefold()
+    assert page["low_quality"] is True
+
+
+def test_tc_031_7_ocr_makes_zero_outside_network_calls(admin_client, app, owner_engine, monkeypatch):
+    real_connect = socket.socket.connect
+
+    def guarded(sock, address):
+        host = address[0] if isinstance(address, tuple) else address
+        if host not in ("127.0.0.1", "::1", "localhost"):
+            raise AssertionError("network call during OCR")
+        return real_connect(sock, address)
+
+    monkeypatch.setattr(socket.socket, "connect", guarded)
+    file_id = store(admin_client, "local-ocr.pdf", MadeUpDocs.image_pdf(1, "Local OCR page"))
+    drain(app)
+    assert file_row(owner_engine, file_id)["processing_status"] in ("Read", "Failed")
+    assert pages(owner_engine, file_id)
+
+
+def test_tc_031_8_signed_in_users_can_open_ocr_text_and_anonymous_gets_401(admin_client, reviewer_client, app):
+    file_id = store(admin_client, "ocr-auth.pdf", MadeUpDocs.image_pdf(1, "Auth OCR page"))
+    drain(app)
+    assert admin_client.get(f"/files/{file_id}/text").status_code == 200
+    assert reviewer_client.get(f"/files/{file_id}/pages/1").status_code == 200
+    assert app.test_client().get(f"/files/{file_id}/text").status_code == 401
