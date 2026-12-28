@@ -1,6 +1,8 @@
 """Idempotent seed of unit bases and fee types from the CSV files in seed/.
 
 Parsed with the csv module. A bad fee-type file loads nothing (all-or-nothing).
+Each seeded row keeps an immutable seed_key, so an admin rename or retire is
+not treated as a missing seed row on the next startup or migrate.
 """
 from __future__ import annotations
 
@@ -30,6 +32,18 @@ class SeedLoader:
         return {"unit_bases": units, "fee_types": types}
 
     @staticmethod
+    def unit_key(order: int) -> str:
+        return f"unit:{order}"
+
+    @staticmethod
+    def group_key(name: str) -> str:
+        return "group:" + NameNorm.casefold_trim(name)
+
+    @staticmethod
+    def type_key(order: int) -> str:
+        return f"type:{order}"
+
+    @staticmethod
     def seed_unit_bases(conn, path: Path) -> int:
         rows = SeedLoader._read(path, ("sort_order", "unit_basis"))
         for index, row in enumerate(rows, start=2):
@@ -40,15 +54,12 @@ class SeedLoader:
                 order = int((row.get("sort_order") or "").strip())
             except ValueError as exc:
                 raise SeedError(f"Seed stopped: row {index} has an invalid sort_order") from exc
-            existing = conn.execute(text("SELECT id FROM unit_bases WHERE name_norm=:n"),
-                                    {"n": NameNorm.casefold_trim(name)}).first()
-            if existing:
-                conn.execute(text("UPDATE unit_bases SET sort_order=:o WHERE id=:id"),
-                             {"o": order, "id": existing[0]})
+            key = SeedLoader.unit_key(order)
+            if SeedLoader._claimed(conn, "unit_bases", key, NameNorm.casefold_trim(name)):
                 continue
-            conn.execute(text("""INSERT INTO unit_bases (name, name_norm, sort_order)
-                                 VALUES (:name, :norm, :ord)"""),
-                         {"name": name, "norm": NameNorm.casefold_trim(name), "ord": order})
+            conn.execute(text("""INSERT INTO unit_bases (name, name_norm, seed_key, sort_order)
+                                 VALUES (:name, :norm, :key, :ord)"""),
+                         {"name": name, "norm": NameNorm.casefold_trim(name), "key": key, "ord": order})
         return conn.execute(text("SELECT count(*) FROM unit_bases")).scalar()
 
     @staticmethod
@@ -71,30 +82,49 @@ class SeedLoader:
             parsed.append((order, group, name, note, index))
 
         group_ids: dict[str, int] = {}
-        group_order = 0
         for order, group, name, note, _index in parsed:
-            gnorm = NameNorm.casefold_trim(group)
-            if gnorm not in group_ids:
-                found = conn.execute(text("SELECT id FROM fee_groups WHERE name_norm=:n"), {"n": gnorm}).first()
-                if found:
-                    group_ids[gnorm] = found[0]
-                else:
-                    group_order += 1
-                    gid = conn.execute(text("""INSERT INTO fee_groups (name, name_norm, sort_order)
-                                               VALUES (:name, :norm, :ord) RETURNING id"""),
-                                       {"name": group, "norm": gnorm, "ord": order}).scalar()
-                    group_ids[gnorm] = gid
-            existing = conn.execute(text("SELECT id FROM fee_types WHERE name_norm=:n"),
-                                    {"n": NameNorm.casefold_trim(name)}).first()
-            if existing:
+            gkey = SeedLoader.group_key(group)
+            if gkey not in group_ids:
+                group_ids[gkey] = SeedLoader._group_id(conn, group, gkey, order)
+            tkey = SeedLoader.type_key(order)
+            if SeedLoader._claimed(conn, "fee_types", tkey, NameNorm.casefold_trim(name)):
                 continue
             tiered = name == SeedLoader.TIERED_TYPE
             conn.execute(text("""INSERT INTO fee_types
-                                   (group_id, name, name_norm, sort_order, tiered, notes, unit_basis_note)
-                                 VALUES (:g, :name, :norm, :ord, :tiered, '', :note)"""),
-                         {"g": group_ids[gnorm], "name": name, "norm": NameNorm.casefold_trim(name),
-                          "ord": order, "tiered": tiered, "note": note})
+                                   (group_id, name, name_norm, seed_key, sort_order, tiered, notes, unit_basis_note)
+                                 VALUES (:g, :name, :norm, :key, :ord, :tiered, '', :note)"""),
+                         {"g": group_ids[gkey], "name": name, "norm": NameNorm.casefold_trim(name),
+                          "key": tkey, "ord": order, "tiered": tiered, "note": note})
         return conn.execute(text("SELECT count(*) FROM fee_types")).scalar()
+
+    @staticmethod
+    def _group_id(conn, name: str, key: str, order: int) -> int:
+        found = conn.execute(text("SELECT id FROM fee_groups WHERE seed_key=:k"), {"k": key}).first()
+        if found:
+            return found[0]
+        by_name = conn.execute(text("SELECT id, seed_key FROM fee_groups WHERE name_norm=:n"),
+                               {"n": NameNorm.casefold_trim(name)}).first()
+        if by_name:
+            if by_name[1] is None:
+                conn.execute(text("UPDATE fee_groups SET seed_key=:k WHERE id=:id"), {"k": key, "id": by_name[0]})
+            return by_name[0]
+        return conn.execute(text("""INSERT INTO fee_groups (name, name_norm, seed_key, sort_order)
+                                    VALUES (:name, :norm, :key, :ord) RETURNING id"""),
+                            {"name": name, "norm": NameNorm.casefold_trim(name), "key": key, "ord": order}).scalar()
+
+    @staticmethod
+    def _claimed(conn, table: str, key: str, name_norm: str) -> bool:
+        """True when this seed row is already present, including after a rename."""
+        found = conn.execute(text(f"SELECT id FROM {table} WHERE seed_key=:k"), {"k": key}).first()
+        if found:
+            return True
+        by_name = conn.execute(text(f"SELECT id, seed_key FROM {table} WHERE name_norm=:n"),
+                               {"n": name_norm}).first()
+        if by_name is None:
+            return False
+        if by_name[1] is None:
+            conn.execute(text(f"UPDATE {table} SET seed_key=:k WHERE id=:id"), {"k": key, "id": by_name[0]})
+        return True
 
     @staticmethod
     def _read(path: Path, required: tuple[str, ...]) -> list[dict]:
