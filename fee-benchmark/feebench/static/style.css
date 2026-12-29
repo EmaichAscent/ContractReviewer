@@ -26,3 +26,6 @@ tr.attached td.name{padding-left:2rem}
 .meta{display:grid;grid-template-columns:12rem 1fr;gap:.35rem .75rem}
 .meta dt{margin:0}.meta dd{margin:0}
 h2{font-size:1.05rem;margin-top:0}
+.retired{color:#9b1c1c;font-size:.85rem}
+.page-body{white-space:pre-wrap;font:inherit}
+.aliases{margin:.25rem 0 0 1rem;padding:0}

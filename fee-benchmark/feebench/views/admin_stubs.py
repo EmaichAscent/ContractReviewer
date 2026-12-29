@@ -7,13 +7,6 @@ from ..access import ADMIN, access
 bp = Blueprint("admin_stubs", __name__)
 
 
-@bp.get("/admin/fee-types")
-@access(ADMIN)
-def fee_types():
-    return render_template("stub.html", title="Fee types",
-                           message="Fee types and alternate names will be edited here in a later release.")
-
-
 @bp.get("/admin/suggestions")
 @access(ADMIN)
 def suggestions():

@@ -10,6 +10,7 @@ from flask import (Blueprint, current_app, flash, g, jsonify, redirect, render_t
 from .. import audit, storage
 from ..access import ADMIN, STAFF, access
 from ..db import all_rows, one, tx
+from ..processing import Processing
 from ..records import (Classification, ClientDirectory, LibraryCatalog, LibraryFiles, PackageRole,
                        UploadService)
 from ..usstates import UsState
@@ -59,6 +60,7 @@ def library():
     with tx() as conn:
         page = LibraryCatalog.page(conn, request.args)
         clients = ClientDirectory.list_all(conn)
+        waiting = Processing.waiting_count(conn)
     kept = {key: value for key, value in request.args.items() if key != "page" and value}
 
     def page_url(number):
@@ -68,6 +70,7 @@ def library():
         "library.html", page=page, clients=clients, states=UsState.ALL,
         classifications=Classification.CHOICES, page_url=page_url,
         unclassified=Classification.LABELS[Classification.UNCLASSIFIED],
+        waiting=waiting,
     )
 
 

@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}File text{% endblock %}
+{% block content %}
+<p><a href="{{ url_for('library.detail', file_id=item.id) }}">Back to file</a></p>
+<h1>File text</h1>
+<p class="filename">{{ item.original_name }}</p>
+{% if item.contains_tracked_changes %}<p class="flash">Contains tracked changes</p>{% endif %}
+{% if item.hidden_sheet_notes %}<p class="muted">{{ item.hidden_sheet_notes }}</p>{% endif %}
+{% for page in pages %}
+<section class="card" id="page-{{ page.page_number }}">
+  <h2>Page {{ page.page_number }}</h2>
+  <p>Page kind: {{ page.page_kind }}{% if page.ocr_applied %} · OCR{% endif %}</p>
+  {% if page.low_quality %}<p class="error">Low-quality text</p>{% endif %}
+  <pre class="page-body">{{ page.body }}</pre>
+  <p><a href="{{ url_for('reading.file_page', file_id=item.id, page_number=page.page_number) }}">Open page {{ page.page_number }}</a></p>
+</section>
+{% endfor %}
+{% for table in tables %}
+<section class="card">
+  <h2>Table {{ table.table_index }}</h2>
+  <table>
+    {% for row in table.grid %}
+    <tr>{% for cell in row %}<td>{{ cell }}</td>{% endfor %}</tr>
+    {% endfor %}
+  </table>
+</section>
+{% endfor %}
+{% for sheet in sheets %}
+  {% if not sheet.hidden %}
+  <p><a href="{{ url_for('reading.file_sheet', file_id=item.id, sheet_name=sheet.sheet_name) }}">Sheet {{ sheet.sheet_name }}</a></p>
+  {% endif %}
+{% endfor %}
+{% endblock %}

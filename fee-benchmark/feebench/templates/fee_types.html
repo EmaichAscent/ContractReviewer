@@ -1,0 +1,118 @@
+{% extends "base.html" %}
+{% block title %}Fee types{% endblock %}
+{% block content %}
+<h1>Fee types</h1>
+{% if editable %}
+<section class="card">
+  <h2>Add a group</h2>
+  <form method="post" action="{{ url_for('catalog.add_fee_group') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label>Group name <input name="name" required></label>
+    <button type="submit">Add group</button>
+  </form>
+</section>
+<section class="card">
+  <h2>Add a fee type</h2>
+  <form method="post" action="{{ url_for('catalog.add_fee_type') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label>Group
+      <select name="group_id">
+        {% for group in active_groups %}
+        <option value="{{ group.id }}">{{ group.name }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>Name <input name="name" required></label>
+    <label>Default unit basis
+      <select name="unit_basis_id">
+        <option value="">None</option>
+        {% for unit in unit_bases %}
+        <option value="{{ unit.id }}">{{ unit.name }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label><input type="checkbox" name="tiered" value="yes"> Tiered</label>
+    <label>Notes <input name="notes"></label>
+    <button type="submit">Add fee type</button>
+  </form>
+</section>
+{% endif %}
+{% for group in groups %}
+<section class="card" data-group="{{ group.name }}">
+  <h2>{{ group.name }}{% if group.retired %} <span class="retired">Retired</span>{% endif %}</h2>
+  {% if editable and not group.retired %}
+  <form method="post" action="{{ url_for('catalog.rename_fee_group', group_id=group.id) }}" class="inline">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label>Rename group <input name="name" value="{{ group.name }}"></label>
+    <button type="submit">Rename group</button>
+  </form>
+  <form method="post" action="{{ url_for('catalog.retire_fee_group', group_id=group.id) }}" class="inline">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <button type="submit">Retire group</button>
+  </form>
+  {% endif %}
+  <table>
+    <thead><tr><th>Fee type</th><th>Note</th><th>Tiered</th><th>Status</th>{% if editable %}<th>Actions</th>{% endif %}</tr></thead>
+    <tbody>
+    {% for item in group.types %}
+      <tr data-fee-type="{{ item.name }}">
+        <td>{{ item.name }}
+          {% if item.aliases %}
+          <ul class="aliases">
+            {% for alias in item.aliases %}
+            <li>{{ alias.name }}
+              {% if editable %}
+              <form method="post" action="{{ url_for('catalog.remove_alias', type_id=item.id, alias_id=alias.id) }}" class="inline">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button type="submit">Remove alternate name</button>
+              </form>
+              {% endif %}
+            </li>
+            {% endfor %}
+          </ul>
+          {% endif %}
+        </td>
+        <td class="note">{{ item.unit_basis_note }}{% if item.notes %} {{ item.notes }}{% endif %}</td>
+        <td>{% if item.tiered %}Tiered = True{% else %}No{% endif %}</td>
+        <td>{% if item.retired %}Retired{% else %}Active{% endif %}</td>
+        {% if editable %}
+        <td>
+          <form method="post" action="{{ url_for('catalog.rename_fee_type', type_id=item.id) }}" class="inline">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input name="name" value="{{ item.name }}" aria-label="Rename {{ item.name }}">
+            <button type="submit">Rename</button>
+          </form>
+          <form method="post" action="{{ url_for('catalog.move_fee_type', type_id=item.id) }}" class="inline">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <select name="group_id">
+              {% for choice in active_groups %}
+              <option value="{{ choice.id }}"{% if choice.id == item.group_id %} selected{% endif %}>{{ choice.name }}</option>
+              {% endfor %}
+            </select>
+            <button type="submit">Move</button>
+          </form>
+          {% if item.retired %}
+          <form method="post" action="{{ url_for('catalog.unretire_fee_type', type_id=item.id) }}" class="inline">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button type="submit">Un-retire</button>
+          </form>
+          {% else %}
+          <form method="post" action="{{ url_for('catalog.retire_fee_type', type_id=item.id) }}" class="inline">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button type="submit">Retire</button>
+          </form>
+          {% endif %}
+          <form method="post" action="{{ url_for('catalog.add_alias', type_id=item.id) }}" class="inline">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input name="name" placeholder="Alternate name" aria-label="Alternate name for {{ item.name }}">
+            <button type="submit">Add alternate name</button>
+          </form>
+        </td>
+        {% endif %}
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endfor %}
+{% endblock %}

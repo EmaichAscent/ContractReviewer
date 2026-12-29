@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import os
 import secrets
+import shutil
+import subprocess
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -16,6 +18,46 @@ from feebench.security import hash_password
 ADMIN_URL = os.environ.get("TEST_PG_ADMIN_URL", "postgresql+psycopg://postgres@localhost:5433/postgres")
 PASSWORD = "correct-horse-battery"  # made-up test password (>= 12 chars)
 SECRET = secrets.token_hex(32)
+
+
+class LocalReaders:
+    """GitHub's Ubuntu runner has no Tesseract, Poppler, or LibreOffice.
+    Install them once for the test session when they are missing. Reading
+    and OCR still run locally after that; nothing is downloaded at read time.
+    """
+
+    PACKAGES = (
+        "tesseract-ocr",
+        "tesseract-ocr-eng",
+        "poppler-utils",
+        "libreoffice-writer",
+        "libreoffice-calc",
+        "fonts-liberation",
+        "fonts-dejavu-core",
+    )
+
+    @staticmethod
+    def missing() -> bool:
+        return not (shutil.which("tesseract") and shutil.which("pdftoppm")
+                    and (shutil.which("soffice") or shutil.which("libreoffice")))
+
+    @staticmethod
+    def ensure() -> None:
+        if not LocalReaders.missing():
+            return
+        installer = ["apt-get"]
+        if os.geteuid() != 0:
+            installer = ["sudo", "-n", "apt-get"]
+        env = dict(os.environ, DEBIAN_FRONTEND="noninteractive")
+        subprocess.run([*installer, "update", "-qq"], check=True, env=env)
+        subprocess.run([*installer, "install", "-y", "-qq", *LocalReaders.PACKAGES], check=True, env=env)
+        if LocalReaders.missing():
+            raise RuntimeError("Local readers are still missing after install: tesseract, pdftoppm, soffice")
+
+
+@pytest.fixture(scope="session", autouse=True)
+def local_readers():
+    LocalReaders.ensure()
 
 
 def _url_for_db(dbname: str, user: str = "postgres") -> str:
@@ -90,7 +132,9 @@ def truncate_all(owner_engine):
     with owner_engine.begin() as conn:
         conn.execute(text("SET LOCAL session_replication_role = replica"))  # skip the audit no-truncate trigger
         conn.execute(text("""TRUNCATE audit_log, user_sessions, set_password_links, login_throttle, app_settings,
-                                      age_flag_runs, stored_files, clients, users RESTART IDENTITY CASCADE"""))
+                                      age_flag_runs, file_processing_events, file_pages, file_tables, file_sheets,
+                                      fee_tiers, fees, fee_type_aliases, fee_types, fee_groups, unit_bases,
+                                      stored_files, clients, users RESTART IDENTITY CASCADE"""))
 
 
 @pytest.fixture
@@ -103,6 +147,9 @@ def app(test_db, owner_engine, tmp_path, clock):
     truncate_all(owner_engine)
     a = build_app(test_db[0], "test", tmp_path / "storage", clock=clock)
     yield a
+    worker = a.extensions.get("feebench_worker")
+    if worker:
+        worker.stop()
     a.extensions["feebench_engine"].dispose()
 
 

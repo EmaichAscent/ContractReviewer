@@ -148,3 +148,16 @@ class ObjectStore:
         if not ObjectStore._ok_key(key):
             raise ValueError("bad storage key")
         return root / "incoming" / key
+
+    @staticmethod
+    def save_bytes(root: Path, data: bytes) -> str:
+        """Store a derived file (for example a PDF copy of a Word document)."""
+        key = uuid.uuid4().hex
+        path = root / "objects" / key
+        with open(path, "wb") as out:
+            try:
+                os.chmod(path, 0o600)
+            except PermissionError:
+                pass
+            out.write(data)
+        return key

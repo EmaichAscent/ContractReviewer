@@ -1,0 +1,29 @@
+sort_order,unit_basis
+1,One time
+2,Per month
+3,Per year
+4,Per hour
+5,Per letter
+6,Per notice
+7,Per page
+8,Per envelope
+9,Per book
+10,Per statement
+11,Per invoice
+12,Per 1099
+13,Per item
+14,Per meeting
+15,Per check
+16,Per call
+17,Per claim
+18,Per payment
+19,Per transaction
+20,Per owner billing
+21,Per unit (home or lot)
+22,Per unit per month
+23,Per account per month
+24,Per system per month
+25,Per archive box per month
+26,Percent of project cost
+27,Percent of loan amount
+28,Other (described in text)

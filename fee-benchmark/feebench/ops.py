@@ -37,6 +37,8 @@ GRANT SELECT ON instance_meta TO cli_fb_app;
 GRANT SELECT, INSERT, UPDATE ON users, user_sessions, set_password_links, app_settings, stored_files, clients TO cli_fb_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON login_throttle TO cli_fb_app;
 GRANT SELECT, INSERT ON audit_log, age_flag_runs TO cli_fb_app;
+GRANT SELECT, INSERT, UPDATE ON unit_bases, fee_groups, fee_types, fees, file_processing_events TO cli_fb_app;
+GRANT SELECT, INSERT, UPDATE, DELETE ON fee_type_aliases, fee_tiers, file_pages, file_tables, file_sheets TO cli_fb_app;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO cli_fb_app;
 """
 
@@ -63,6 +65,11 @@ def migrate(owner_url: str, app_env: str) -> list[str]:
             conn.exec_driver_sql(path.read_text())
             conn.execute(text("INSERT INTO schema_migrations (version) VALUES (:v)"), {"v": path.stem})
             applied_now.append(path.stem)
+        tables = {r[0] for r in conn.execute(text(
+            "SELECT tablename FROM pg_tables WHERE schemaname='public'"))}
+        if "unit_bases" in tables and "fee_types" in tables:
+            from .seedload import SeedLoader
+            SeedLoader.seed_all(conn)
         row = conn.execute(text("SELECT environment FROM instance_meta WHERE id=1")).first()
         if row is None:
             conn.execute(text("INSERT INTO instance_meta (id, app_name, environment) VALUES (1, 'cli-fee-benchmark', :e)"),
