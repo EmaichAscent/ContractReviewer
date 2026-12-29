@@ -239,6 +239,16 @@ def test_image_only_word_page_keeps_its_ocr_text(admin_client, app, owner_engine
     assert "cover text" in saved[0]["body"].casefold()
 
 
+def test_word_keeps_a_trailing_symbol_on_its_own_page(admin_client, app, owner_engine):
+    file_id = store(admin_client, "stars.docx", MadeUpDocs.docx_trailing_stars())
+    drain(app)
+    saved = pages(owner_engine, file_id)
+    assert len(saved) >= 2
+    assert "***" in saved[0]["body"]
+    assert "***" not in saved[1]["body"]
+    assert "Second page starts" in saved[1]["body"]
+
+
 def test_word_keeps_a_leading_section_mark_on_its_own_page(admin_client, app, owner_engine):
     file_id = store(admin_client, "section.docx", MadeUpDocs.docx_leading_section())
     drain(app)

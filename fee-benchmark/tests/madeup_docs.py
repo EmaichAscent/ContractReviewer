@@ -378,6 +378,76 @@ class MadeUpDocs:
         return MadeUpDocs._images_to_pdf([image])
 
     @staticmethod
+    def blurred_print_pdf(radius: float) -> bytes:
+        from PIL import ImageFilter
+
+        image = Image.new("RGB", (1400, 1600), "white")
+        draw = ImageDraw.Draw(image)
+        try:
+            font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 34)
+        except OSError:
+            font = ImageFont.load_default()
+        y = 80
+        for number in range(1, 11):
+            draw.text((70, y), f"Printed blur line {number} keeps every made-up association word.",
+                      fill=(0, 0, 0), font=font)
+            y += 60
+        if radius:
+            image = image.filter(ImageFilter.GaussianBlur(radius))
+        return MadeUpDocs._images_to_pdf([image])
+
+    @staticmethod
+    def heading_bold_pdf() -> bytes:
+        image = Image.new("RGB", (1400, 1600), "white")
+        draw = ImageDraw.Draw(image)
+        try:
+            heading = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 64)
+            body = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 32)
+        except OSError:
+            heading = ImageFont.load_default()
+            body = heading
+        draw.text((70, 60), "Fee Schedule", fill=(0, 0, 0), font=heading)
+        draw.text((70, 150), "Exhibit A", fill=(0, 0, 0), font=heading)
+        y = 260
+        for number in range(1, 8):
+            draw.text((70, y), f"Bold printed body line {number} keeps every made-up association word.",
+                      fill=(0, 0, 0), font=body)
+            y += 55
+        return MadeUpDocs._images_to_pdf([image])
+
+    @staticmethod
+    def even_degraded_pdf() -> bytes:
+        from PIL import ImageEnhance, ImageFilter
+
+        image = Image.new("RGB", (1400, 1600), "white")
+        draw = ImageDraw.Draw(image)
+        try:
+            font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 34)
+        except OSError:
+            font = ImageFont.load_default()
+        y = 80
+        for number in range(1, 11):
+            draw.text((70, y), f"Even degraded line {number} keeps every made-up association word.",
+                      fill=(70, 70, 70), font=font)
+            y += 60
+        image = image.filter(ImageFilter.GaussianBlur(1.4))
+        image = ImageEnhance.Contrast(image).enhance(0.55)
+        return MadeUpDocs._images_to_pdf([image])
+
+    @staticmethod
+    def docx_trailing_stars() -> bytes:
+        from docx import Document
+
+        doc = Document()
+        doc.add_paragraph("First page ends with a made-up closing mark and enough letters.")
+        doc.add_paragraph("***")
+        doc.add_page_break()
+        doc.add_paragraph("Second page starts with enough made-up letters to read.")
+        buf = io.BytesIO()
+        doc.save(buf)
+        return buf.getvalue()
+
+    @staticmethod
     def docx_leading_section() -> bytes:
         from docx import Document
 

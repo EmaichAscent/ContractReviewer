@@ -159,6 +159,37 @@ def test_smudged_printed_scan_keeps_every_ocr_word(admin_client, app, owner_engi
         assert token in saved
 
 
+def _assert_every_ocr_token_kept(admin_client, app, owner_engine, name, pdf):
+    file_id = store(admin_client, name, pdf)
+    drain(app)
+    row = file_row(owner_engine, file_id)
+    assert row["processing_status"] == "Read", row["failure_reason"]
+    saved = pages(owner_engine, file_id)[0]["body"].split()
+    for token in _raw_ocr_tokens(pdf):
+        assert token in saved, token
+
+
+def test_blurred_printed_scans_keep_every_ocr_word(admin_client, app, owner_engine):
+    for radius in (0.6, 1.2, 1.8):
+        _assert_every_ocr_token_kept(
+            admin_client, app, owner_engine, f"blur-{radius}.pdf", MadeUpDocs.blurred_print_pdf(radius))
+
+
+def test_heading_and_bold_body_keep_every_printed_token(admin_client, app, owner_engine):
+    pdf = MadeUpDocs.heading_bold_pdf()
+    _assert_every_ocr_token_kept(admin_client, app, owner_engine, "heading-bold.pdf", pdf)
+    files = admin_client.get("/api/files").get_json()["files"]
+    file_id = [row["id"] for row in files if row["name"] == "heading-bold.pdf"][0]
+    body = pages(owner_engine, file_id)[0]["body"]
+    assert "Fee Schedule" in body
+    assert "Exhibit A" in body
+
+
+def test_evenly_degraded_printed_scan_keeps_every_ocr_word(admin_client, app, owner_engine):
+    _assert_every_ocr_token_kept(
+        admin_client, app, owner_engine, "even-degraded.pdf", MadeUpDocs.even_degraded_pdf())
+
+
 def test_handwriting_line_key_includes_paragraph_number():
     from feebench.reading import OcrEngine
 

@@ -405,15 +405,30 @@ class DocumentReader:
                 left = 0
             else:
                 prev_end = page_starts[previous[-1] + 1] if previous[-1] + 1 < page_count else len(spans)
-                left = spans[prev_end - 1][1]
+                left = DocumentReader._page_boundary(document, spans[prev_end - 1][1], spans[start][0])
             later = [item for item in content_pages if item > index]
-            # A standalone symbol before the next page's first word stays on
-            # that later page, so this page ends at its own last word.
-            right = len(document) if not later else spans[end - 1][1]
+            if not later:
+                right = len(document)
+            else:
+                next_start = page_starts[later[0]]
+                right = DocumentReader._page_boundary(document, spans[end - 1][1], spans[next_start][0])
             grouped[index].append(document[left:right].strip("\n"))
         if not any(grouped) and document.strip():
             grouped[0].append(document)
         return grouped
+
+    @staticmethod
+    def _page_boundary(document: str, previous_end: int, next_start: int) -> int:
+        """Split symbols between two pages at the paragraph break.
+
+        A symbol after the last word, such as ***, stays on that page. A symbol
+        that starts the next paragraph, such as §, stays on the next page.
+        """
+        between = document[previous_end:next_start]
+        newline = between.rfind("\n")
+        if newline >= 0:
+            return previous_end + newline + 1
+        return previous_end
 
     @staticmethod
     def _accepted_document(blocks) -> tuple[str, list[tuple[int, int, str]]]:
@@ -760,27 +775,31 @@ class OcrEngine:
         apart from degraded print, it is kept.
         """
         printed = []
+        stats_by_key = {}
         for key, items in lines.items():
             stats = OcrEngine._line_stats(image, items)
-            if stats["printed"]:
+            stats_by_key[key] = stats
+            if stats["printed"] or stats["heading"]:
                 printed.append(stats)
-        if len(printed) < 1:
+        if not lines:
             return set()
+        handwriting_like = [key for key, stats in stats_by_key.items()
+                            if not stats["printed"] and not stats["heading"]
+                            and (stats["confidence"] < 80 or stats["words"] <= 3)]
+        # Mixed, smudged, blurred, and heading pages keep every line.
+        if len(handwriting_like) <= len(lines) / 2:
+            return set()
+        if len(printed) < 1:
+            return set(handwriting_like)
         printed_height = sorted(item["height"] for item in printed)[len(printed) // 2]
         printed_ink = sorted(item["ink"] for item in printed)[len(printed) // 2]
-        # Blurred or faint print can make every box look tall. Without a clear
-        # printed stroke, keep the line and let the page be marked Low-quality.
         if printed_height <= 0 or printed_ink < 0.12:
             return set()
         drop = set()
-        for key, items in lines.items():
-            stats = OcrEngine._line_stats(image, items)
-            if stats["printed"]:
-                continue
+        for key in handwriting_like:
+            stats = stats_by_key[key]
             taller = stats["height"] >= printed_height * 1.32
             thinner = stats["ink"] <= printed_ink * 0.78
-            # Handwriting is larger and lighter than the printed lines beside it.
-            # Low confidence, a smudge, or a tall blurry box is not enough to drop.
             if taller and thinner:
                 drop.add(key)
         return drop
@@ -837,6 +856,7 @@ class OcrEngine:
             and baseline <= 6
             and height > 0
         )
+        heading = len(items) <= 3 and confidence >= 88 and height > 0
         return {
             "height": height,
             "baseline": baseline,
@@ -845,6 +865,7 @@ class OcrEngine:
             "ink": ink,
             "words": len(items),
             "printed": printed,
+            "heading": heading,
         }
 
     @staticmethod
