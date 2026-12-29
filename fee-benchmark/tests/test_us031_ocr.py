@@ -122,6 +122,50 @@ def test_clean_contract_scan_keeps_markers_rates_and_normal_quality(admin_client
         assert token in body or token.replace("§ ", "") in body
 
 
+def _raw_ocr_tokens(pdf_bytes):
+    import pytesseract
+    from feebench.reading import OcrEngine
+    from pdf2image import convert_from_bytes
+
+    image = convert_from_bytes(pdf_bytes, dpi=200)[0]
+    upright, _rotation = OcrEngine._upright(image)
+    data = pytesseract.image_to_data(upright, lang="eng", output_type=pytesseract.Output.DICT)
+    return [token.strip() for token in data.get("text", []) if token and token.strip()]
+
+
+def test_heavily_degraded_printed_scan_keeps_every_ocr_word(admin_client, app, owner_engine):
+    pdf = MadeUpDocs.degraded_print_pdf()
+    file_id = store(admin_client, "degraded.pdf", pdf)
+    drain(app)
+    page = pages(owner_engine, file_id)[0]
+    assert page["low_quality"] is True
+    saved = page["body"].split()
+    for token in _raw_ocr_tokens(pdf):
+        assert token in saved
+
+
+def test_smudged_printed_scan_keeps_every_ocr_word(admin_client, app, owner_engine):
+    pdf = MadeUpDocs.smudged_print_pdf()
+    file_id = store(admin_client, "smudged.pdf", pdf)
+    drain(app)
+    page = pages(owner_engine, file_id)[0]
+    assert page["low_quality"] is True
+    saved = page["body"].split()
+    for token in _raw_ocr_tokens(pdf):
+        assert token in saved
+
+
+def test_handwriting_line_key_includes_paragraph_number():
+    from feebench.reading import OcrEngine
+
+    data = {"block_num": [1, 1], "par_num": [1, 2], "line_num": [1, 1]}
+    first = OcrEngine._line_key(data, 0, 2)
+    second = OcrEngine._line_key(data, 1, 2)
+    assert first == (1, 1, 1)
+    assert second == (1, 2, 1)
+    assert first != second
+
+
 def test_printed_page_with_handwritten_margin_notes_drops_those_words(admin_client, app, owner_engine):
     file_id = store(admin_client, "margin.pdf", MadeUpDocs.handwriting_margin_pdf())
     drain(app)

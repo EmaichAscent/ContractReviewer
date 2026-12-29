@@ -239,6 +239,16 @@ def test_image_only_word_page_keeps_its_ocr_text(admin_client, app, owner_engine
     assert "cover text" in saved[0]["body"].casefold()
 
 
+def test_word_keeps_a_leading_section_mark_on_its_own_page(admin_client, app, owner_engine):
+    file_id = store(admin_client, "section.docx", MadeUpDocs.docx_leading_section())
+    drain(app)
+    saved = pages(owner_engine, file_id)
+    assert len(saved) >= 2
+    assert saved[0]["body"].lstrip().startswith("§")
+    assert saved[1]["body"].lstrip().startswith("§")
+    assert "§" not in saved[0]["body"].split("letters.")[-1]
+
+
 def test_word_page_keeps_punctuation_unicode_and_paragraph_breaks(admin_client, app, owner_engine):
     file_id = store(admin_client, "punct.docx", MadeUpDocs.docx_punctuation())
     drain(app)

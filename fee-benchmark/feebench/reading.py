@@ -392,14 +392,24 @@ class DocumentReader:
                 pdf_index += 1
             page_starts.append(start)
         # Save the original accepted slice for each page, including punctuation,
-        # Unicode, and paragraph breaks. Tokens are only used to find the split.
-        for index in range(page_count):
+        # Unicode, paragraph breaks, and standalone symbols such as a leading §.
+        # Tokens are only used to find the split. A symbol before the first word
+        # of a page stays on that page, including at the start of the document.
+        content_pages = [index for index in range(page_count)
+                         if (page_starts[index + 1] if index + 1 < page_count else len(spans)) > page_starts[index]]
+        for index in content_pages:
             start = page_starts[index]
             end = page_starts[index + 1] if index + 1 < page_count else len(spans)
-            if end <= start:
-                continue
-            left = spans[start][0]
-            right = spans[end][0] if end < len(spans) else len(document)
+            previous = [item for item in content_pages if item < index]
+            if not previous:
+                left = 0
+            else:
+                prev_end = page_starts[previous[-1] + 1] if previous[-1] + 1 < page_count else len(spans)
+                left = spans[prev_end - 1][1]
+            later = [item for item in content_pages if item > index]
+            # A standalone symbol before the next page's first word stays on
+            # that later page, so this page ends at its own last word.
+            right = len(document) if not later else spans[end - 1][1]
             grouped[index].append(document[left:right].strip("\n"))
         if not any(grouped) and document.strip():
             grouped[0].append(document)
@@ -689,21 +699,27 @@ class OcrEngine:
                 score = -1
             if not token:
                 continue
-            line_key = (data.get("block_num", [0] * count)[index], data.get("line_num", [0] * count)[index])
+            line_key = OcrEngine._line_key(data, index, count)
+            box = (
+                int(data.get("left", [0] * count)[index]),
+                int(data.get("top", [0] * count)[index]),
+                int(data.get("width", [0] * count)[index]),
+                int(data.get("height", [0] * count)[index]),
+            )
             words.append((token, score, line_key))
-            lines.setdefault(line_key, []).append((token, score))
+            lines.setdefault(line_key, []).append((token, score, box))
             if score >= 0:
                 confs.append(score)
         confidence = (sum(confs) / len(confs)) if confs else 0.0
         raw = " ".join(token for token, _score, _line in words)
-        drop_lines = OcrEngine._handwritten_lines(lines, confidence)
+        drop_lines = OcrEngine._handwritten_lines(upright, lines)
         if drop_lines:
             kept = [token for token, _score, line in words if line not in drop_lines]
             body = " ".join(kept)
         else:
             # Low confidence alone never drops words. Degraded printed pages stay intact.
             body = raw
-        low_quality = bool(drop_lines) or (confidence < 70)
+        low_quality = bool(drop_lines) or confidence < 70 or OcrEngine._degraded_lines(lines)
         return body, confidence, rotation, low_quality, DocumentReader._text_len(raw)
 
     @staticmethod
@@ -735,54 +751,108 @@ class OcrEngine:
         return False
 
     @staticmethod
-    def _handwritten_lines(lines, page_confidence: float) -> set:
-        """Return line keys that are handwritten blocks.
+    def _handwritten_lines(image, lines) -> set:
+        """Drop a line only when it looks handwritten beside the printed lines.
 
-        A clean, high-confidence page is left alone. Low confidence alone never
-        drops a printed line. A line is dropped only when its own words are
-        low-confidence and irregular, compared with the printed lines nearby.
+        Low OCR confidence alone never drops a line. Degraded or smudged print
+        can be unreadable and still stay on the page. If a line cannot be told
+        apart from degraded print, it is kept.
         """
-        content_scores = []
-        printed_scores = []
-        candidates = []
+        printed = []
         for key, items in lines.items():
-            content = [(token, score) for token, score in items if not OcrEngine._neutral_token(token)]
-            if not content:
-                continue
-            scores = [score for _token, score in content if score >= 0]
-            median = sorted(scores)[len(scores) // 2] if scores else 0
-            weak = sum(1 for token, score in content if score < 70)
-            strong = sum(1 for _token, score in content if score >= 85)
-            content_scores.extend(scores)
-            if median >= 85 and weak == 0:
-                printed_scores.append(median)
-                continue
-            # A printed line can contain one failed word. Drop the line only
-            # when most of its own words are weak, or when the line is a short
-            # handwritten fragment rather than printed text.
-            fragment = len(content) <= 2 and any(0 <= score < 40 for _token, score in content) and strong == 0
-            if fragment:
-                candidates.append(key)
-            elif len(content) >= 2 and median < 70 and weak >= max(2, (len(content) + 1) // 2) and strong <= 1:
-                candidates.append(key)
-        if not candidates:
+            stats = OcrEngine._line_stats(image, items)
+            if stats["printed"]:
+                printed.append(stats)
+        if len(printed) < 1:
             return set()
-        page_median = sorted(content_scores)[len(content_scores) // 2] if content_scores else page_confidence
-        # High-confidence printed pages, including list markers and rates, stay intact.
-        if page_median >= 88 and len(candidates) == 0:
-            return set()
-        if page_confidence >= 92 and page_median >= 90:
-            # Still drop a clearly separate handwritten line on an otherwise clean page.
-            return {key for key in candidates if OcrEngine._line_median(lines[key]) < 65
-                    or any(0 <= score < 40 for _token, score in lines[key])}
-        return set(candidates)
+        printed_height = sorted(item["height"] for item in printed)[len(printed) // 2]
+        printed_ink = sorted(item["ink"] for item in printed)[len(printed) // 2]
+        printed_base = sorted(item["baseline"] for item in printed)[len(printed) // 2]
+        printed_left = sorted(item["left"] for item in printed)[len(printed) // 2]
+        drop = set()
+        for key, items in lines.items():
+            stats = OcrEngine._line_stats(image, items)
+            if stats["printed"] or printed_height <= 0:
+                continue
+            taller = stats["height"] >= printed_height * 1.32
+            thinner = printed_ink > 0 and stats["ink"] <= printed_ink * 0.78
+            uneven = stats["baseline"] >= printed_base + 5 and stats["words"] >= 2
+            shifted = abs(stats["left"] - printed_left) >= 28 and stats["words"] <= 3
+            # Handwriting on these pages is larger, lighter, or sits off the
+            # printed baseline. Smudged print can be unreadable without those signs.
+            if taller and (thinner or uneven or stats["confidence"] < 85 or shifted):
+                drop.add(key)
+            elif taller and stats["height"] >= printed_height * 1.45:
+                drop.add(key)
+        return drop
 
     @staticmethod
-    def _line_median(items) -> float:
-        scores = [score for token, score in items if score >= 0 and not OcrEngine._neutral_token(token)]
-        if not scores:
-            return 100.0
-        return sorted(scores)[len(scores) // 2]
+    def _line_key(data, index: int, count: int) -> tuple:
+        return (
+            data.get("block_num", [0] * count)[index],
+            data.get("par_num", [0] * count)[index],
+            data.get("line_num", [0] * count)[index],
+        )
+
+    @staticmethod
+    def _degraded_lines(lines) -> bool:
+        weak_lines = 0
+        for items in lines.values():
+            scores = [score for _token, score, _box in items if score >= 0]
+            if scores and sorted(scores)[len(scores) // 2] < 40:
+                weak_lines += 1
+        return weak_lines >= 2
+
+    @staticmethod
+    def _line_stats(image, items) -> dict:
+        heights = [box[3] for _token, _score, box in items if box[3] > 0]
+        bases = [box[1] + box[3] for _token, _score, box in items]
+        scores = [score for _token, score, _box in items if score >= 0]
+        height = sorted(heights)[len(heights) // 2] if heights else 0
+        baseline = 0.0
+        if len(bases) >= 2:
+            mean = sum(bases) / len(bases)
+            baseline = (sum((value - mean) ** 2 for value in bases) / len(bases)) ** 0.5
+        confidence = sorted(scores)[len(scores) // 2] if scores else 0
+        left = min(box[0] for _token, _score, box in items)
+        ink = OcrEngine._line_ink(image, items)
+        printed = (
+            len(items) >= 4
+            and confidence >= 88
+            and baseline <= 6
+            and height > 0
+        )
+        return {
+            "height": height,
+            "baseline": baseline,
+            "confidence": confidence,
+            "left": left,
+            "ink": ink,
+            "words": len(items),
+            "printed": printed,
+        }
+
+    @staticmethod
+    def _line_ink(image, items) -> float:
+        gray = image.convert("L")
+        pixels = gray.load()
+        width, height = gray.size
+        ratios = []
+        for _token, _score, box in items:
+            left, top, box_w, box_h = box
+            dark = 0
+            total = 0
+            ink_cut = 200
+            for y in range(max(0, top), min(height, top + box_h)):
+                for x in range(max(0, left), min(width, left + box_w)):
+                    total += 1
+                    if pixels[x, y] < ink_cut:
+                        dark += 1
+            if total:
+                ratios.append(dark / total)
+        if not ratios:
+            return 0.0
+        return sorted(ratios)[len(ratios) // 2]
 
     @staticmethod
     def _stroke_irregularity(image) -> float:

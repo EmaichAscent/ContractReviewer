@@ -335,6 +335,61 @@ class MadeUpDocs:
         return MadeUpDocs._images_to_pdf([image])
 
     @staticmethod
+    def degraded_print_pdf() -> bytes:
+        import random
+        from PIL import ImageEnhance, ImageFilter
+
+        image = Image.new("RGB", (1400, 1600), "white")
+        draw = ImageDraw.Draw(image)
+        try:
+            font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 34)
+        except OSError:
+            font = ImageFont.load_default()
+        y = 90
+        for number in range(1, 8):
+            draw.text((70, y), f"Printed association sentence {number} keeps every made-up word on this scan page.",
+                      fill=(80, 80, 80), font=font)
+            y += 64
+        image = image.filter(ImageFilter.GaussianBlur(2.8))
+        image = ImageEnhance.Contrast(image).enhance(0.35)
+        rnd = random.Random(4)
+        pixels = image.load()
+        for _ in range(4000):
+            x = rnd.randrange(image.size[0])
+            yy = rnd.randrange(image.size[1])
+            pixels[x, yy] = (rnd.randrange(80, 180),) * 3
+        return MadeUpDocs._images_to_pdf([image])
+
+    @staticmethod
+    def smudged_print_pdf() -> bytes:
+        image = Image.new("RGB", (1400, 1800), "white")
+        draw = ImageDraw.Draw(image)
+        try:
+            font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 34)
+        except OSError:
+            font = ImageFont.load_default()
+        y = 80
+        for number in range(1, 17):
+            draw.text((60, y), f"Printed line {number} keeps every made-up association word on the scan.",
+                      fill=(20, 20, 20), font=font)
+            if number % 2 == 1:
+                draw.line((50, y + 18, 1100, y + 22), fill=(90, 90, 90), width=7)
+            y += 58
+        return MadeUpDocs._images_to_pdf([image])
+
+    @staticmethod
+    def docx_leading_section() -> bytes:
+        from docx import Document
+
+        doc = Document()
+        doc.add_paragraph("§ First page keeps the leading section mark and enough letters.")
+        doc.add_page_break()
+        doc.add_paragraph("§ Second page also starts with a section mark and enough letters.")
+        buf = io.BytesIO()
+        doc.save(buf)
+        return buf.getvalue()
+
+    @staticmethod
     def docx_punctuation() -> bytes:
         from docx import Document
 
