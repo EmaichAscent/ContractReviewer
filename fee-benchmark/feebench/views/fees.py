@@ -65,6 +65,9 @@ def fee_edit(fee_id: int):
         result = FeeBook.update(conn, fee_id, _form(), g.cli_user)
     if not result.ok:
         return render_template("message.html", title="Not saved", message=result.message), result.status
+    if getattr(result, "warning", None):
+        from flask import flash
+        flash(result.warning)
     return redirect(url_for("fees.fee_detail", fee_id=fee_id))
 
 

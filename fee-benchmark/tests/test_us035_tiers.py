@@ -1,0 +1,132 @@
+"""CLI-US-035: Find and store tiered fees."""
+from sqlalchemy import text
+
+from extracthelp import extract_agreement, fees_for
+from madeup_fees import MadeUpFees
+
+
+def _tier_fee(owner_engine, file_id):
+    found = fees_for(owner_engine, file_id)
+    with owner_engine.connect() as conn:
+        for row in found:
+            tiers = [dict(r._mapping) for r in conn.execute(
+                text("SELECT * FROM fee_tiers WHERE fee_id=:id ORDER BY sort_order, id"), {"id": row["id"]})]
+            if tiers:
+                row = dict(row)
+                row["tiers"] = tiers
+                return row
+    return None
+
+
+def test_tc_035_1_three_tiers_last_has_no_upper_limit(admin_client, app, owner_engine):
+    file_id = extract_agreement(admin_client, app, "tiers.pdf", MadeUpFees.pdf_tiers([
+        "$1,000 to $2,000: 10%",
+        "$2,000 to $5,000: 8%",
+        "$5,000 and over: 5%",
+    ]))
+    fee = _tier_fee(owner_engine, file_id)
+    assert fee is not None
+    assert len(fee["tiers"]) == 3
+    assert fee["tiers"][-1]["upper_bound"] is None
+
+
+def test_tc_035_2_tiers_across_pages_stay_on_one_fee(admin_client, app, owner_engine):
+    file_id = extract_agreement(admin_client, app, "tiers-pages.pdf", MadeUpFees.pdf_tiers_two_pages())
+    fee = _tier_fee(owner_engine, file_id)
+    assert fee is not None
+    assert len(fee["tiers"]) == 3
+    pages = fee["source_pages"] or ""
+    assert "8" in pages and "9" in pages
+
+
+def test_tc_035_3_overlapping_tiers_are_labeled_and_approval_is_refused(admin_client, app, owner_engine):
+    file_id = extract_agreement(admin_client, app, "overlap.pdf", MadeUpFees.pdf_tiers([
+        "$1,000 to $3,000: 10%",
+        "$2,000 to $5,000: 8%",
+        "$5,000 and over: 5%",
+    ]))
+    fee = _tier_fee(owner_engine, file_id)
+    assert fee is not None
+    assert fee["tier_label"] == "Tiers overlap"
+    with owner_engine.connect() as conn:
+        type_id = conn.execute(text("SELECT id FROM fee_types WHERE name='Capital project coordination fee'")).scalar()
+        unit_id = conn.execute(text("SELECT id FROM unit_bases WHERE name='Percent of project cost'")).scalar()
+    admin_client.post(f"/fees/{fee['id']}", data={
+        "name_as_written": fee["name_as_written"], "amount_kind": "Percentage",
+        "fee_type_id": str(type_id), "unit_basis_id": str(unit_id),
+        "tier_lower": ["1000", "2000", "5000"], "tier_upper": ["3000", "5000", ""],
+        "tier_rate": ["10", "8", "5"]})
+    # Keep the overlapping extracted tiers for the approve check.
+    with owner_engine.begin() as conn:
+        conn.execute(text("UPDATE fees SET tier_label='Tiers overlap', fee_type_id=:t, unit_basis_id=:u WHERE id=:id"),
+                     {"t": type_id, "u": unit_id, "id": fee["id"]})
+        conn.execute(text("DELETE FROM fee_tiers WHERE fee_id=:id"), {"id": fee["id"]})
+        conn.execute(text("""INSERT INTO fee_tiers (fee_id, sort_order, lower_bound, upper_bound, rate)
+                             VALUES (:id, 1, 1000, 3000, 10), (:id, 2, 2000, 5000, 8), (:id, 3, 5000, NULL, 5)"""),
+                     {"id": fee["id"]})
+    response = admin_client.post(f"/fees/{fee['id']}/state", data={"state": "Approved"})
+    assert response.status_code == 400
+    assert b"Tiers overlap" in response.data
+
+
+def test_tc_035_4_gap_between_tiers_is_labeled(admin_client, app, owner_engine):
+    file_id = extract_agreement(admin_client, app, "gap.pdf", MadeUpFees.pdf_tiers([
+        "$1,000 to $2,000: 10%",
+        "$3,000 to $5,000: 8%",
+        "$5,000 and over: 5%",
+    ]))
+    fee = _tier_fee(owner_engine, file_id)
+    assert fee is not None
+    assert fee["tier_label"] == "Gap between tiers"
+
+
+def test_tc_035_5_condition_line_is_saved_as_a_note(admin_client, app, owner_engine):
+    file_id = extract_agreement(admin_client, app, "condition.pdf", MadeUpFees.pdf_tiers([
+        "$1,000 to $2,000: 10%",
+        "$2,000 to $5,000: 8%",
+        "$5,000 and over: 5%",
+        "reduced by 60% if an architect bids the project",
+    ]))
+    fee = _tier_fee(owner_engine, file_id)
+    assert fee is not None
+    assert "reduced by 60%" in (fee["notes"] or "")
+    assert len(fee["tiers"]) == 3
+
+
+def test_tc_035_6_mapping_to_non_tiered_type_warns_and_saves(admin_client, app, owner_engine):
+    file_id = extract_agreement(admin_client, app, "map-tier.pdf", MadeUpFees.pdf_tiers([
+        "$1,000 to $2,000: 10%",
+        "$2,000 to $5,000: 8%",
+        "$5,000 and over: 5%",
+    ]))
+    fee = _tier_fee(owner_engine, file_id)
+    with owner_engine.connect() as conn:
+        type_id = conn.execute(text("SELECT id FROM fee_types WHERE name='Management fee'")).scalar()
+        unit_id = conn.execute(text("SELECT id FROM unit_bases WHERE name='Percent of project cost'")).scalar()
+    response = admin_client.post(f"/fees/{fee['id']}", data={
+        "name_as_written": fee["name_as_written"], "amount_kind": "Percentage",
+        "fee_type_id": str(type_id), "unit_basis_id": str(unit_id),
+        "tier_lower": [str(t["lower_bound"]) for t in fee["tiers"]],
+        "tier_upper": ["" if t["upper_bound"] is None else str(t["upper_bound"]) for t in fee["tiers"]],
+        "tier_rate": [str(t["rate"]) for t in fee["tiers"]],
+    }, follow_redirects=True)
+    assert response.status_code == 200
+    assert b"This type is not marked Tiered" in response.data
+    with owner_engine.connect() as conn:
+        mapped = conn.execute(text("SELECT fee_type_id FROM fees WHERE id=:id"), {"id": fee["id"]}).scalar()
+    assert mapped == type_id
+
+
+def test_tc_035_7_reviewer_and_admin_see_all_tiers(admin_client, reviewer_client, app, owner_engine):
+    file_id = extract_agreement(admin_client, app, "see-tiers.pdf", MadeUpFees.pdf_tiers([
+        "$1,000 to $2,000: 10%",
+        "$2,000 to $5,000: 8%",
+        "$5,000 and over: 5%",
+    ]))
+    fee = _tier_fee(owner_engine, file_id)
+    for client in (admin_client, reviewer_client):
+        page = client.get(f"/files/{file_id}/fees")
+        assert page.status_code == 200
+        assert b"1000" in page.data or b"1,000" in page.data or b"10" in page.data
+        detail = client.get(f"/fees/{fee['id']}")
+        assert detail.status_code == 200

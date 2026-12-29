@@ -58,10 +58,11 @@ def create_app(settings: Settings | None = None, extra_blueprints=(), **config_o
     access.install(app)
     csrf.init_app(app)
 
-    from .views import admin_stubs, audit_views, auth_views, catalog, clients, fees, health, library, reading, users
+    from .views import (admin_stubs, audit_views, auth_views, catalog, clients, extract_views, fees,
+                        health, library, reading, users)
 
     for bp in (auth_views.bp, library.bp, clients.bp, users.bp, audit_views.bp, admin_stubs.bp, health.bp,
-               catalog.bp, fees.bp, reading.bp, *extra_blueprints):
+               catalog.bp, fees.bp, reading.bp, extract_views.bp, *extra_blueprints):
         app.register_blueprint(bp)
 
     from .processing import ProcessingWorker
@@ -73,6 +74,13 @@ def create_app(settings: Settings | None = None, extra_blueprints=(), **config_o
         app.logger.exception("seed failed")
     worker = ProcessingWorker(app)
     app.extensions["feebench_worker"] = worker
+    # Decision Q1: pull fees out of files already read when 1B starts. Safe to run twice.
+    if not app.config.get("TESTING") or app.config.get("EXTRACT_EXISTING_ON_START"):
+        from .processing import ExtractExisting
+        try:
+            ExtractExisting.run(app)
+        except Exception:
+            app.logger.exception("extract existing failed")
     original_dispose = engine.dispose
 
     def _dispose(*args, **kwargs):

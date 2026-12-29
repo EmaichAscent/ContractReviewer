@@ -22,9 +22,20 @@ def test_tc_027_1_uploading_a_text_pdf_moves_uploaded_to_reading_to_read(admin_c
     assert b"Read" in admin_client.get(f"/files/{file_id}").data
 
 
-@pytest.mark.skip(reason="Deferred to Release 1B")
-def test_tc_027_2_deferred_to_release_1b():
-    """Fee extraction after Read is Release 1B."""
+def test_tc_027_2_extracted_status_shows_fee_count(admin_client, app, owner_engine):
+    from extracthelp import extract_agreement, fees_for
+    from madeup_fees import MadeUpFees
+
+    file_id = extract_agreement(admin_client, app, "made-up-extract.pdf", MadeUpFees.pdf_table())
+    row = file_row(owner_engine, file_id)
+    found = fees_for(owner_engine, file_id)
+    assert row["processing_status"] == "Extracted"
+    assert row["fee_count"] == len(found)
+    assert found
+    page = admin_client.get(f"/files/{file_id}")
+    assert b"Extracted" in page.data
+    assert str(row["fee_count"]).encode() in page.data
+    assert b"fees found" in page.data.lower() or b"Fees found" in page.data
 
 
 def test_tc_027_3_template_file_shows_not_applicable_and_no_fees(admin_client, app, owner_engine):
@@ -82,9 +93,60 @@ def test_tc_027_6_retry_restarts_from_reading_and_writes_an_audit_entry(admin_cl
     drain(app)
 
 
-@pytest.mark.skip(reason="Deferred to Release 1B")
-def test_tc_027_7_deferred_to_release_1b():
-    """Failure reporting for extraction is Release 1B."""
+def test_tc_027_7_reextraction_replaces_only_unedited_proposed_fees(admin_client, app, owner_engine):
+    from extracthelp import extract_agreement, fees_for
+    from madeup_fees import MadeUpFees
+    from sqlalchemy import text
+
+    file_id = extract_agreement(admin_client, app, "made-up-reextract.pdf", MadeUpFees.pdf_table())
+    current = fees_for(owner_engine, file_id)
+    assert current
+    proposed_id = current[0]["id"]
+    with owner_engine.begin() as conn:
+        type_id = conn.execute(text("SELECT id FROM fee_types WHERE name='Management fee'")).scalar()
+        unit_id = conn.execute(text("SELECT id FROM unit_bases WHERE name='Per month'")).scalar()
+        approved = conn.execute(text("""INSERT INTO fees
+            (name_as_written, fee_type_id, amount_kind, amount, amount_text, unit_basis_id, source_file_id,
+             source_text, as_read_snapshot, state, origin, staff_edited)
+            VALUES ('Made-up approved fee', :t, 'Dollar amount', 11, '', :u, :f, 'approved',
+                    '{"state":"Proposed"}'::jsonb, 'Approved', 'staff', false) RETURNING id"""),
+            {"t": type_id, "u": unit_id, "f": file_id}).scalar()
+        rejected = conn.execute(text("""INSERT INTO fees
+            (name_as_written, amount_kind, amount, amount_text, source_file_id, source_text,
+             as_read_snapshot, state, origin, staff_edited)
+            VALUES ('Made-up rejected fee', 'Dollar amount', 12, '', :f, 'rejected',
+                    '{"state":"Proposed"}'::jsonb, 'Rejected', 'staff', false) RETURNING id"""),
+            {"f": file_id}).scalar()
+        edited = conn.execute(text("""INSERT INTO fees
+            (name_as_written, amount_kind, amount, amount_text, source_file_id, source_text,
+             as_read_snapshot, state, origin, staff_edited)
+            VALUES ('Made-up edited fee', 'Dollar amount', 13, '', :f, 'edited',
+                    '{"state":"Proposed"}'::jsonb, 'Proposed', 'extracted', true) RETURNING id"""),
+            {"f": file_id}).scalar()
+        staff = conn.execute(text("""INSERT INTO fees
+            (name_as_written, amount_kind, amount, amount_text, source_file_id, source_text,
+             as_read_snapshot, state, origin, staff_edited)
+            VALUES ('Made-up staff fee', 'Dollar amount', 14, '', :f, 'staff',
+                    '{"state":"Proposed"}'::jsonb, 'Proposed', 'staff', false) RETURNING id"""),
+            {"f": file_id}).scalar()
+    with owner_engine.connect() as conn:
+        before = {row["id"]: dict(row) for row in conn.execute(text(
+            "SELECT id, name_as_written, amount, state, staff_edited, origin FROM fees WHERE id IN (:a,:b,:c,:d)"),
+            {"a": approved, "b": rejected, "c": edited, "d": staff}).mappings()}
+    from feebench.processing import Processing
+    with app.app_context():
+        with app.extensions["feebench_engine"].begin() as conn:
+            Processing.extract_file(conn, file_id)
+    with owner_engine.connect() as conn:
+        after = {row["id"]: dict(row) for row in conn.execute(text(
+            "SELECT id, name_as_written, amount, state, staff_edited, origin, replaced_at FROM fees WHERE id IN (:a,:b,:c,:d,:p)"),
+            {"a": approved, "b": rejected, "c": edited, "d": staff, "p": proposed_id}).mappings()}
+    for fee_id in (approved, rejected, edited, staff):
+        assert after[fee_id]["name_as_written"] == before[fee_id]["name_as_written"]
+        assert after[fee_id]["amount"] == before[fee_id]["amount"]
+        assert after[fee_id]["state"] == before[fee_id]["state"]
+        assert after[fee_id]["replaced_at"] is None
+    assert after[proposed_id]["replaced_at"] is not None
 
 
 def test_tc_027_8_step_over_ten_minutes_fails_timed_out(admin_client, app, owner_engine, clock):

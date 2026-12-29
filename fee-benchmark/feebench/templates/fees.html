@@ -2,6 +2,12 @@
 {% block title %}Fees{% endblock %}
 {% block content %}
 <h1>Fees</h1>
+{% if me.role == 'admin' %}
+<form method="post" action="{{ url_for('extract_views.rematch') }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <button type="submit">Re-match unmapped fees</button>
+</form>
+{% endif %}
 <section class="card">
   <h2>Add a fee</h2>
   <form method="post" action="{{ url_for('fees.fee_create') }}">

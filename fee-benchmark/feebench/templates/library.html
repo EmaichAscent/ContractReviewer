@@ -119,6 +119,11 @@
       <td class="name">
         <a class="file-link" href="{{ url_for('library.detail', file_id=row.id) }}">{{ row.original_name }}</a>
         {% if row.role_label %}<span class="role">{{ row.role_label }}</span>{% endif %}
+        {% for flag in row.duplicate_flags %}
+        <span class="dup-flag">Possible duplicate of <a href="{{ url_for('library.detail', file_id=flag.other_file_id) }}">{{ flag.other_name }}</a></span>
+        {% endfor %}
+        {% if row.excluded_label %}<span class="excluded">{{ row.excluded_label }}</span>{% endif %}
+        {% if row.suggestion_reason %}<span class="suggestion">{{ row.suggestion_reason }}</span>{% endif %}
         {% if row.needs_client %}<span class="location-note">Set a client to add location</span>{% endif %}
       </td>
       <td class="classification">{{ row.classification_label }}
