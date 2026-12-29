@@ -85,6 +85,63 @@ def test_tc_026_7_state_change_is_audited_with_actor_and_old_and_new(admin_clien
     assert entry["new_values"]["state"] == "Rejected"
 
 
+def test_approved_fee_cannot_clear_type_or_unit_basis(admin_client, owner_engine):
+    with owner_engine.connect() as conn:
+        type_id = conn.execute(text("SELECT id FROM fee_types WHERE name='Management fee'")).scalar()
+        unit_id = conn.execute(text("SELECT id FROM unit_bases WHERE name='Per month'")).scalar()
+    _create(admin_client, fee_type_id=str(type_id), unit_basis_id=str(unit_id))
+    assert admin_client.post("/fees/1/state", data={"state": "Approved"}).status_code == 302
+    cleared_type = admin_client.post("/fees/1", data={
+        "name_as_written": "Made-up management fee", "amount_kind": "Dollar amount", "amount": "100",
+        "unit_basis_id": str(unit_id)})
+    assert cleared_type.status_code == 400 and b"Pick a fee type first" in cleared_type.data
+    cleared_unit = admin_client.post("/fees/1", data={
+        "name_as_written": "Made-up management fee", "amount_kind": "Dollar amount", "amount": "100",
+        "fee_type_id": str(type_id)})
+    assert cleared_unit.status_code == 400 and b"Pick a unit basis" in cleared_unit.data
+    with owner_engine.connect() as conn:
+        row = dict(conn.execute(text("SELECT fee_type_id, unit_basis_id, state FROM fees WHERE id=1")).mappings().one())
+    assert row == {"fee_type_id": type_id, "unit_basis_id": unit_id, "state": "Approved"}
+
+
+def test_auto_accepted_is_refused_on_1a_routes(admin_client, owner_engine):
+    _create(admin_client)
+    response = admin_client.post("/fees/1/state", data={"state": "Auto-accepted"})
+    assert response.status_code == 400
+    assert b"Auto-accepted is not available" in response.data
+    with owner_engine.connect() as conn:
+        assert conn.execute(text("SELECT state FROM fees WHERE id=1")).scalar() == "Proposed"
+
+
+def test_retired_catalog_rows_are_refused_on_new_and_edited_fees(admin_client, owner_engine):
+    with owner_engine.connect() as conn:
+        unit_id = conn.execute(text("SELECT id FROM unit_bases WHERE name='Per hour'")).scalar()
+        type_id = conn.execute(text("SELECT id FROM fee_types WHERE name='Scans'")).scalar()
+        group_id = conn.execute(text("SELECT id FROM fee_groups WHERE name='Core fees'")).scalar()
+        core_type = conn.execute(text("SELECT id FROM fee_types WHERE name='Tech fee'")).scalar()
+    admin_client.post(f"/admin/unit-bases/{unit_id}/retire")
+    admin_client.post(f"/admin/fee-types/{type_id}/retire")
+    refused_unit = _create(admin_client, unit_basis_id=str(unit_id))
+    assert refused_unit.status_code == 400 and b"retired" in refused_unit.data.lower()
+    refused_type = _create(admin_client, fee_type_id=str(type_id), name_as_written="Made-up scan fee")
+    assert refused_type.status_code == 400 and b"retired" in refused_type.data.lower()
+    _create(admin_client, name_as_written="Made-up open fee")
+    edited = admin_client.post("/fees/1", data={
+        "name_as_written": "Made-up open fee", "amount_kind": "Dollar amount", "amount": "100",
+        "fee_type_id": str(type_id), "unit_basis_id": str(unit_id)})
+    assert edited.status_code == 400
+    admin_client.post(f"/admin/fee-groups/{group_id}/retire")
+    refused_group = _create(admin_client, fee_type_id=str(core_type), name_as_written="Made-up core fee")
+    assert refused_group.status_code == 400 and b"retired" in refused_group.data.lower()
+
+
+def test_non_finite_amount_is_refused_without_a_server_error(admin_client):
+    for raw in ("NaN", "inf", "-inf", "Infinity"):
+        response = _create(admin_client, amount=raw)
+        assert response.status_code == 400, raw
+        assert b"Enter a valid amount" in response.data
+
+
 def test_tc_026_8_reviewer_delete_does_not_remove_the_fee(reviewer_client, admin_client, owner_engine):
     _create(admin_client)
     response = reviewer_client.delete("/fees/1")

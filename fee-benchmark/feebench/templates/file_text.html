@@ -26,9 +26,7 @@
 </section>
 {% endfor %}
 {% for sheet in sheets %}
-  {% if sheet.hidden %}
-  <p>Hidden sheet not read: {{ sheet.sheet_name }}</p>
-  {% else %}
+  {% if not sheet.hidden %}
   <p><a href="{{ url_for('reading.file_sheet', file_id=item.id, sheet_name=sheet.sheet_name) }}">Sheet {{ sheet.sheet_name }}</a></p>
   {% endif %}
 {% endfor %}

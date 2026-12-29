@@ -72,6 +72,35 @@ def test_tc_029_6_corrupt_doc_fails(admin_client, app, owner_engine):
     assert row["failure_reason"] == "Corrupt file"
 
 
+def test_three_page_docx_keeps_each_page_and_the_page_one_table(admin_client, app, owner_engine):
+    file_id = store(admin_client, "three.docx", MadeUpDocs.docx_three_pages())
+    drain(app)
+    saved = pages(owner_engine, file_id)
+    assert [row["page_number"] for row in saved] == [1, 2, 3]
+    assert "page one heading" in saved[0]["body"]
+    assert "Scan fee" in saved[0]["body"]
+    assert "ALPHA-TWO" not in saved[0]["body"]
+    assert "ALPHA-THREE" not in saved[0]["body"]
+    assert "ALPHA-TWO" in saved[1]["body"]
+    assert "ALPHA-THREE" not in saved[1]["body"]
+    assert "ALPHA-THREE" in saved[2]["body"]
+    assert "page one heading" not in saved[2]["body"]
+
+
+def test_two_page_docx_drops_a_deletion_on_page_two(admin_client, app, owner_engine):
+    file_id = store(admin_client, "tracked-two.docx", MadeUpDocs.docx_tracked_two_pages())
+    drain(app)
+    row = file_row(owner_engine, file_id)
+    assert row["processing_status"] == "Read"
+    assert row["contains_tracked_changes"] is True
+    saved = pages(owner_engine, file_id)
+    assert len(saved) == 2
+    joined = " ".join(page["body"] for page in saved)
+    assert "Second page accepted made-up fee line" in saved[1]["body"]
+    assert "Deleted page two made-up fee line" not in joined
+    assert b"Contains tracked changes" in admin_client.get(f"/files/{file_id}").data
+
+
 def test_tc_029_7_signed_in_users_can_open_word_text_and_anonymous_gets_401(admin_client, reviewer_client, app):
     file_id = store(admin_client, "open.docx", MadeUpDocs.docx_plain())
     drain(app)

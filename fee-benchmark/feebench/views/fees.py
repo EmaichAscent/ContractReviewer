@@ -6,7 +6,7 @@ from flask import Blueprint, g, redirect, render_template, request, url_for
 from ..access import STAFF, access
 from ..catalog import FeeTypeCatalog, UnitBasisCatalog
 from ..db import tx
-from ..fees import AMOUNT_KINDS, STATES, FeeBook
+from ..fees import AMOUNT_KINDS, STAFF_STATES, FeeBook
 
 bp = Blueprint("fees", __name__)
 
@@ -27,7 +27,7 @@ def fee_list():
         types = FeeTypeCatalog.mapping_choices(conn)
         units = UnitBasisCatalog.choices(conn)
     return render_template("fees.html", rows=rows, types=types, units=units,
-                           kinds=AMOUNT_KINDS, states=STATES)
+                           kinds=AMOUNT_KINDS, states=STAFF_STATES)
 
 
 @bp.post("/fees")
@@ -55,7 +55,7 @@ def fee_detail(fee_id: int):
         if row["fee_type_id"] and all(item["id"] != row["fee_type_id"] for item in types):
             types = [{"id": row["fee_type_id"], "name": row["fee_type_name"], "group_name": ""}] + types
     return render_template("fee_detail.html", fee=row, types=types, units=units,
-                           kinds=AMOUNT_KINDS, states=STATES)
+                           kinds=AMOUNT_KINDS, states=STAFF_STATES)
 
 
 @bp.post("/fees/<int:fee_id>")

@@ -11,6 +11,11 @@ from .timeutil import now
 
 AMOUNT_KINDS = ("Dollar amount", "Percentage", "At cost", "Included / no charge", "Other (text)")
 STATES = ("Proposed", "Approved", "Rejected", "Auto-accepted")
+STAFF_STATES = ("Proposed", "Approved", "Rejected")
+MSG_AUTO = "Auto-accepted is not available"
+MSG_RETIRED_TYPE = "That fee type is retired"
+MSG_RETIRED_UNIT = "That unit basis is retired"
+MSG_AMOUNT = "Enter a valid amount"
 NEEDS_UNIT = ("Dollar amount", "Percentage")
 MSG_TYPE = "Pick a fee type first"
 MSG_UNIT = "Pick a unit basis"
@@ -71,7 +76,7 @@ class FeeBook:
         row = one(conn, "SELECT * FROM fees WHERE id=:id FOR UPDATE", id=fee_id)
         if row is None:
             return Result(False, "Fee not found", 404)
-        parsed, problem = FeeBook._parse(conn, form, approving=False)
+        parsed, problem = FeeBook._parse(conn, form, approving=row["state"] == "Approved", current=row)
         if problem:
             return Result(False, problem)
         run(conn, """UPDATE fees SET name_as_written=:name, fee_type_id=:type, amount_kind=:kind, amount=:amount,
@@ -96,7 +101,9 @@ class FeeBook:
         if row is None:
             return Result(False, "Fee not found", 404)
         state = (new_state or "").strip()
-        if state not in STATES:
+        if state == "Auto-accepted":
+            return Result(False, MSG_AUTO)
+        if state not in STAFF_STATES:
             return Result(False, "Choose a state")
         if state == "Approved":
             if not row["fee_type_id"]:
@@ -112,7 +119,7 @@ class FeeBook:
         return Result(True, "Saved")
 
     @staticmethod
-    def _parse(conn, form: dict, approving: bool) -> tuple[dict | None, str | None]:
+    def _parse(conn, form: dict, approving: bool, current: dict | None = None) -> tuple[dict | None, str | None]:
         name = " ".join((form.get("name_as_written") or "").split())
         if not name:
             return None, "Enter the fee name as written"
@@ -126,16 +133,24 @@ class FeeBook:
         if form.get("fee_type_id") and fee_type_id is None:
             return None, "Choose a fee type"
         if fee_type_id is not None:
-            found = one(conn, "SELECT id FROM fee_types WHERE id=:id", id=fee_type_id)
+            found = one(conn, """SELECT t.id, t.retired_at, g.retired_at AS group_retired
+                                   FROM fee_types t JOIN fee_groups g ON g.id = t.group_id
+                                  WHERE t.id=:id""", id=fee_type_id)
             if found is None:
                 return None, "Choose a fee type"
+            unchanged = current is not None and current.get("fee_type_id") == fee_type_id
+            if (found["retired_at"] is not None or found["group_retired"] is not None) and not unchanged:
+                return None, MSG_RETIRED_TYPE
         unit_id = FeeBook._optional_id(form.get("unit_basis_id"))
         if form.get("unit_basis_id") and unit_id is None:
             return None, "Choose a unit basis"
         if unit_id is not None:
-            found = one(conn, "SELECT id FROM unit_bases WHERE id=:id", id=unit_id)
+            found = one(conn, "SELECT id, retired_at FROM unit_bases WHERE id=:id", id=unit_id)
             if found is None:
                 return None, "Choose a unit basis"
+            unchanged = current is not None and current.get("unit_basis_id") == unit_id
+            if found["retired_at"] is not None and not unchanged:
+                return None, MSG_RETIRED_UNIT
         file_id = FeeBook._optional_id(form.get("source_file_id"))
         page = FeeBook._optional_id(form.get("source_page"))
         conf = (form.get("confidence_label") or "").strip() or None
@@ -174,7 +189,9 @@ class FeeBook:
         try:
             value = Decimal(text)
         except InvalidOperation:
-            return None, "Enter a valid amount"
+            return None, MSG_AMOUNT
+        if not value.is_finite():
+            return None, MSG_AMOUNT
         if value < 0:
             return None, MSG_NEGATIVE
         return value, None

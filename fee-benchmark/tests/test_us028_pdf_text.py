@@ -72,6 +72,12 @@ def test_tc_028_6_logs_and_audit_contain_no_document_text(admin_client, app, own
         file_id = store(admin_client, "secret-text.pdf", blob)
         drain(app)
     assert marker not in caplog.text
+    bad = b"%PDF-1.4\nUNIQUEBADHEADERBYTES"
+    with caplog.at_level(logging.DEBUG):
+        bad_id = store(admin_client, "bad-header.pdf", bad)
+        drain(app)
+    assert "UNIQUEBADHEADERBYTES" not in caplog.text
+    assert file_row(owner_engine, bad_id)["processing_status"] == "Failed"
     with owner_engine.connect() as conn:
         dump = " ".join(str(v) for row in conn.execute(text("SELECT * FROM audit_log")) for v in row)
         body = conn.execute(text("SELECT body FROM file_pages WHERE file_id=:id"), {"id": file_id}).scalar()

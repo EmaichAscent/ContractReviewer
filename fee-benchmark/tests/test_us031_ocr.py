@@ -66,6 +66,35 @@ def test_tc_031_6_handwriting_is_absent_and_page_is_low_quality(admin_client, ap
     assert page["low_quality"] is True
 
 
+def test_handwriting_style_page_is_low_quality_and_drops_handwritten_words(admin_client, app, owner_engine):
+    file_id = store(admin_client, "hand-style.pdf", MadeUpDocs.handwriting_pdf())
+    drain(app)
+    saved = pages(owner_engine, file_id)
+    assert saved
+    page = saved[0]
+    assert page["low_quality"] is True
+    body = page["body"].casefold()
+    assert "handwritten" not in body
+    assert "harbor" not in body
+    assert "printed" in body
+
+
+def test_rotation_fallback_turns_a_sideways_page_upright(monkeypatch):
+    import pytesseract
+    from feebench.reading import OcrEngine
+    from madeup_docs import MadeUpDocs
+    from pdf2image import convert_from_bytes
+
+    def fail_osd(_image):
+        raise RuntimeError("orientation detection failed")
+
+    monkeypatch.setattr(pytesseract, "image_to_osd", fail_osd)
+    for angle in (90, 270):
+        image = convert_from_bytes(MadeUpDocs.image_pdf(1, "Upright made-up scan", rotate=angle), dpi=150)[0]
+        body, _confidence, rotation, _low, _raw = OcrEngine.read_image(image)
+        assert "upright" in body.casefold() or "scan" in body.casefold(), (angle, rotation, body)
+
+
 def test_tc_031_7_ocr_makes_zero_outside_network_calls(admin_client, app, owner_engine, monkeypatch):
     real_connect = socket.socket.connect
 

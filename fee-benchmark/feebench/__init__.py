@@ -23,8 +23,8 @@ def create_app(settings: Settings | None = None, extra_blueprints=(), **config_o
     settings = settings or Settings.from_env()
     # Third-party PDF parsers log page content at DEBUG. Keep document text out of app logs.
     for name in ("pdfminer", "pdfminer.psparser", "pdfminer.pdfinterp", "pdfminer.pdfdocument",
-                 "pdfminer.pdfpage", "pdfplumber", "PIL"):
-        logging.getLogger(name).setLevel(logging.WARNING)
+                 "pdfminer.pdfpage", "pdfplumber", "PIL", "pypdf", "pypdf.generic", "pypdf._reader"):
+        logging.getLogger(name).setLevel(logging.ERROR)
     app = Flask(__name__)
     app.config.update(
         SETTINGS=settings,

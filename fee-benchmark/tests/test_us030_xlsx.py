@@ -22,6 +22,8 @@ def test_tc_030_1_three_sheets_with_one_hidden(admin_client, app, owner_engine):
     assert names["Secret"]["grid"] is None
     row = file_row(owner_engine, file_id)
     assert "Hidden sheet not read: Secret" in row["hidden_sheet_notes"]
+    text_page = admin_client.get(f"/files/{file_id}/text").data.decode()
+    assert text_page.count("Hidden sheet not read: Secret") == 1
     fees = names["Fees"]["grid"]
     assert fees[3][0] == "Management fee"
     from feebench.reading import DocumentReader

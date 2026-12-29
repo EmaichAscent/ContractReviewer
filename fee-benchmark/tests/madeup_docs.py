@@ -171,6 +171,74 @@ class MadeUpDocs:
             return converted.read_bytes()
 
     @staticmethod
+    def docx_three_pages() -> bytes:
+        from docx import Document
+
+        doc = Document()
+        doc.add_paragraph("Maple Harbor page one heading for the made-up agreement.")
+        table = doc.add_table(rows=2, cols=2)
+        table.cell(0, 0).text = "Fee"
+        table.cell(0, 1).text = "Amount"
+        table.cell(1, 0).text = "Scan fee"
+        table.cell(1, 1).text = "2"
+        doc.add_page_break()
+        doc.add_paragraph("Second page unique marker ALPHA-TWO for the made-up file.")
+        doc.add_page_break()
+        doc.add_paragraph("Third page unique marker ALPHA-THREE for the made-up file.")
+        buf = io.BytesIO()
+        doc.save(buf)
+        return buf.getvalue()
+
+    @staticmethod
+    def docx_tracked_two_pages() -> bytes:
+        document = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    <w:p><w:r><w:t>First page visible made-up sentence for the association.</w:t></w:r></w:p>
+    <w:p><w:r><w:br w:type="page"/></w:r></w:p>
+    <w:p><w:r><w:t>Second page accepted made-up fee line.</w:t></w:r></w:p>
+    <w:p>
+      <w:del w:id="2" w:author="Tester" w:date="2026-01-01T00:00:00Z">
+        <w:r><w:delText>Deleted page two made-up fee line.</w:delText></w:r>
+      </w:del>
+    </w:p>
+  </w:body>
+</w:document>
+"""
+        return MadeUpDocs._docx_from_document_xml(document)
+
+    @staticmethod
+    def handwriting_pdf() -> bytes:
+        import random
+
+        image = Image.new("RGB", (1200, 1600), "white")
+        printed = ImageDraw.Draw(image)
+        try:
+            print_font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 36)
+        except OSError:
+            print_font = ImageFont.load_default()
+        printed.text((80, 60), "Printed heading on a made-up association scan page.", fill=(0, 0, 0), font=print_font)
+        printed.text((80, 110), "These printed letters keep the scan above the empty limit.", fill=(0, 0, 0), font=print_font)
+        try:
+            font = ImageFont.truetype("/usr/share/fonts/truetype/liberation/LiberationSerif-Italic.ttf", 54)
+        except OSError:
+            font = ImageFont.load_default()
+        words = ["handwritten", "maple", "harbor", "fee", "note", "owner", "balance", "ledger"]
+        rnd = random.Random(3)
+        y = 180
+        for word in words:
+            x = 90
+            for char in word:
+                glyph = Image.new("RGBA", (70, 90), (0, 0, 0, 0))
+                draw = ImageDraw.Draw(glyph)
+                draw.text((8, 8), char, fill=(20, 20, 20, 255), font=font)
+                glyph = glyph.rotate(rnd.randint(-18, 18), expand=True, resample=Image.BICUBIC)
+                image.paste(glyph, (x, y + rnd.randint(-8, 10)), glyph)
+                x += 28 + rnd.randint(-4, 6)
+            y += 90
+        return MadeUpDocs._images_to_pdf([image])
+
+    @staticmethod
     def docx_plain(text: str = "Maple Harbor made-up agreement text for page matching.") -> bytes:
         from docx import Document
 
