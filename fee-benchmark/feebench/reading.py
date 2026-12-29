@@ -734,8 +734,16 @@ class OcrEngine:
         else:
             # Low confidence alone never drops words. Degraded printed pages stay intact.
             body = raw
-        low_quality = (bool(drop_lines) or confidence < 70 or OcrEngine._margin_note(upright, lines)
-                       or OcrEngine._margin_ink(upright, lines))
+        # Flag-only signals never drop text. Line dropping stays limited to
+        # pages that are predominantly handwritten.
+        low_quality = (
+            bool(drop_lines)
+            or confidence < 70
+            or OcrEngine._margin_note(upright, lines)
+            or OcrEngine._margin_ink(upright, lines)
+            or OcrEngine._short_weak_line(lines)
+            or OcrEngine._degraded_lines(lines)
+        )
         return body, confidence, rotation, low_quality, DocumentReader._text_len(raw)
 
     @staticmethod
@@ -824,28 +832,36 @@ class OcrEngine:
         """
         gray = image.convert("L")
         width, height = gray.size
-        top = int(height * 0.20)
-        bottom = int(height * 0.84)
+        top = 4
+        bottom = height - 4
         body = []
         margin_tokens = []
         line_spans = []
+        explained = []
         for items in lines.values():
             line_boxes = []
+            wide_weak = []
             for token, score, box in items:
-                mid_y = box[1] + box[3] / 2
-                if mid_y < top or mid_y > bottom:
-                    continue
                 margin_tokens.append((token, score, box))
-                # Low-confidence margin OCR must not widen the printed column.
-                if score < 85:
+                if score >= 80:
+                    explained.append(box)
+                # A smudged full line can be low confidence and still belongs
+                # to the printed column. A short margin note does not.
+                if score < 85 and box[2] < width * 0.28:
                     continue
-                body.append(box)
-                line_boxes.append(box)
-            if line_boxes:
+                if score >= 85:
+                    body.append(box)
+                    line_boxes.append(box)
+                elif box[2] >= width * 0.28:
+                    wide_weak.append(box)
+            span_boxes = line_boxes or wide_weak
+            if span_boxes:
                 line_spans.append((
-                    min(box[0] for box in line_boxes),
-                    max(box[0] + box[2] for box in line_boxes),
-                    len(line_boxes),
+                    min(box[0] for box in span_boxes),
+                    max(box[0] + box[2] for box in span_boxes),
+                    len(span_boxes),
+                    min(box[1] for box in span_boxes),
+                    max(box[1] + box[3] for box in span_boxes),
                 ))
         if len(body) < 4:
             return False
@@ -858,15 +874,18 @@ class OcrEngine:
         right = max(span[1] for span in column_lines)
         if right - left < 40:
             return False
-        ignore = []
+        body_top = min(span[3] for span in column_lines) - 8
+        body_bottom = max(span[4] for span in column_lines) + 8
+        ignore = list(explained)
         short_margin_tokens = 0
         for token, score, box in margin_tokens:
             center = box[0] + box[2] / 2
             short = len(token.strip(".,;:§ ")) <= 6
             if short and (center < left - 8 or center > right + 8):
                 short_margin_tokens += 1
-                if score >= 75 or token.strip(".,;:§ ").isdigit() or len(token.strip(".,;:§ ")) <= 2:
-                    ignore.append(box)
+                # A printed page number or section mark can OCR poorly and
+                # still be a short margin token, not a handwritten note.
+                ignore.append(box)
         pixels = gray.load()
         seen = set()
         step = 1
@@ -874,11 +893,14 @@ class OcrEngine:
         kept_parts = 0
         for y in range(top, bottom, step):
             for x in range(4, width - 4, step):
-                if left - 18 <= x <= right + 18:
+                in_column = left - 18 <= x <= right + 18
+                in_body = body_top <= y <= body_bottom
+                if in_column and in_body:
                     continue
                 if (x, y) in seen or pixels[x, y] >= 185:
                     continue
-                area, box = OcrEngine._component(pixels, width, height, x, y, seen, step, left, right, top, bottom)
+                area, box = OcrEngine._component(
+                    pixels, width, height, x, y, seen, step, left, right, body_top, body_bottom)
                 if area < 12:
                     continue
                 box_w = box[2] - box[0]
@@ -899,7 +921,7 @@ class OcrEngine:
         return kept_parts >= 2 or kept_area >= 80
 
     @staticmethod
-    def _component(pixels, width, height, start_x, start_y, seen, step, left, right, top, bottom):
+    def _component(pixels, width, height, start_x, start_y, seen, step, left, right, body_top, body_bottom):
         stack = [(start_x, start_y)]
         seen.add((start_x, start_y))
         area = 0
@@ -913,9 +935,9 @@ class OcrEngine:
             min_y = min(min_y, y)
             max_y = max(max_y, y)
             for nx, ny in ((x + step, y), (x - step, y), (x, y + step), (x, y - step)):
-                if nx < 4 or ny < top or nx >= width - 4 or ny >= bottom:
+                if nx < 4 or ny < 4 or nx >= width - 4 or ny >= height - 4:
                     continue
-                if left - 18 <= nx <= right + 18:
+                if left - 18 <= nx <= right + 18 and body_top <= ny <= body_bottom:
                     continue
                 if (nx, ny) in seen or pixels[nx, ny] >= 185:
                     continue
@@ -949,7 +971,7 @@ class OcrEngine:
         if printed_height <= 0:
             return False
         for stats in stats_by_key.values():
-            if stats["printed"] or stats["heading"]:
+            if stats["printed"] or stats["heading"] or stats["confidence"] >= 85:
                 continue
             taller = stats["height"] >= printed_height * 1.25
             shifted = abs(stats["left"] - printed_left) >= 30
@@ -970,7 +992,11 @@ class OcrEngine:
             scores = [score for _token, score, _box in items if score >= 0]
             if len(items) >= 4 and scores and sorted(scores)[len(scores) // 2] >= 88:
                 printed += 1
-            if len(items) <= 3 and any(0 <= score < 40 for _token, score, _box in items):
+            text = "".join(token for token, _score, _box in items)
+            # A smudged printed line can be one long low-confidence string.
+            # Handwriting fragments stay short.
+            if (len(items) <= 3 and len(text) <= 24
+                    and any(0 <= score < 40 for token, score, _box in items)):
                 weak_short += 1
         return printed >= 1 and weak_short >= 1
 
@@ -979,7 +1005,8 @@ class OcrEngine:
         weak_lines = 0
         for items in lines.values():
             scores = [score for _token, score, _box in items if score >= 0]
-            if scores and sorted(scores)[len(scores) // 2] < 40:
+            text = "".join(token for token, _score, _box in items)
+            if scores and sorted(scores)[len(scores) // 2] < 40 and len(text) <= 24:
                 weak_lines += 1
         return weak_lines >= 2
 

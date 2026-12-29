@@ -254,16 +254,40 @@ def test_handwriting_line_key_includes_paragraph_number():
 
 
 def test_printed_page_with_handwritten_margin_notes_drops_those_words(admin_client, app, owner_engine):
-    file_id = store(admin_client, "margin.pdf", MadeUpDocs.margin_note_pdf())
+    file_id = store(admin_client, "margin.pdf", MadeUpDocs.handwriting_margin_pdf())
     drain(app)
     page = pages(owner_engine, file_id)[0]
     assert page["low_quality"] is True
     body = page["body"].casefold()
-    assert "printed heading" in body
-    assert "printed letters" in body
-    assert "printed board note" in body
-    for word in "Printed heading on a made-up page.".replace(".", "").split():
-        assert word.casefold() in body
+    assert "printed" in body
+    assert "margin" not in body
+    assert "owner" not in body
+
+
+def test_full_width_and_header_margin_notes_are_flagged(admin_client, app, owner_engine):
+    cases = (
+        ("beside.pdf", MadeUpDocs.margin_note_beside_full_lines_pdf(),
+         "Full width printed line 1 keeps every made-up association word."),
+        ("top-note.pdf", MadeUpDocs.margin_note_header_footer_pdf("top"),
+         "Printed heading on a made-up association scan page."),
+        ("bottom-note.pdf", MadeUpDocs.margin_note_header_footer_pdf("bottom"),
+         "The manager keeps every printed association word here."),
+    )
+    for name, pdf, sentence in cases:
+        file_id = store(admin_client, name, pdf)
+        drain(app)
+        page = pages(owner_engine, file_id)[0]
+        assert page["low_quality"] is True, (name, page["body"])
+        for word in sentence.replace(".", "").split():
+            assert word.casefold() in page["body"].casefold(), (name, word, page["body"])
+
+
+def test_centered_page_footer_stays_normal(admin_client, app, owner_engine):
+    file_id = store(admin_client, "page-7.pdf", MadeUpDocs.clean_page_footer_pdf())
+    drain(app)
+    page = pages(owner_engine, file_id)[0]
+    assert page["low_quality"] is False
+    assert "printed" in page["body"].casefold()
 
 
 def test_rotation_fallback_turns_a_sideways_page_upright(monkeypatch):

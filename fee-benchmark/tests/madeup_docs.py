@@ -478,6 +478,87 @@ class MadeUpDocs:
         return MadeUpDocs._images_to_pdf([image])
 
     @staticmethod
+    def margin_note_beside_full_lines_pdf() -> bytes:
+        import random
+
+        image = Image.new("RGB", (1400, 1600), "white")
+        draw = ImageDraw.Draw(image)
+        try:
+            print_font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 32)
+            hand_font = ImageFont.truetype("/usr/share/fonts/truetype/liberation/LiberationSerif-Italic.ttf", 44)
+        except OSError:
+            print_font = ImageFont.load_default()
+            hand_font = print_font
+        y = 180
+        for number in range(1, 8):
+            draw.text((80, y), f"Full width printed line {number} keeps every made-up association word.",
+                      fill=(0, 0, 0), font=print_font)
+            y += 70
+        rnd = random.Random(11)
+        y = 220
+        for word in ("margin", "note", "owner"):
+            cursor = 1180
+            for char in word:
+                glyph = Image.new("RGBA", (58, 76), (0, 0, 0, 0))
+                glyph_draw = ImageDraw.Draw(glyph)
+                glyph_draw.text((4, 4), char, fill=(25, 25, 25, 255), font=hand_font)
+                glyph = glyph.rotate(rnd.randint(-16, 16), expand=True, resample=Image.BICUBIC)
+                image.paste(glyph, (cursor, y + rnd.randint(-6, 8)), glyph)
+                cursor += 22 + rnd.randint(-3, 5)
+            y += 78
+        return MadeUpDocs._images_to_pdf([image])
+
+    @staticmethod
+    def margin_note_header_footer_pdf(place: str = "top") -> bytes:
+        import random
+
+        image = Image.new("RGB", (1400, 1600), "white")
+        draw = ImageDraw.Draw(image)
+        try:
+            print_font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 34)
+            hand_font = ImageFont.truetype("/usr/share/fonts/truetype/liberation/LiberationSerif-Italic.ttf", 44)
+        except OSError:
+            print_font = ImageFont.load_default()
+            hand_font = print_font
+        y = 280
+        for line in (
+            "Printed heading on a made-up association scan page.",
+            "These printed letters keep the scan above the empty limit.",
+            "Printed board note for the made-up association file.",
+            "The manager keeps every printed association word here.",
+        ):
+            draw.text((180, y), line, fill=(0, 0, 0), font=print_font)
+            y += 70
+        rnd = random.Random(5 if place == "top" else 9)
+        cursor = 180
+        note_y = 40 if place == "top" else 1480
+        for char in "margin note":
+            glyph = Image.new("RGBA", (58, 76), (0, 0, 0, 0))
+            glyph_draw = ImageDraw.Draw(glyph)
+            glyph_draw.text((4, 4), char, fill=(25, 25, 25, 255), font=hand_font)
+            glyph = glyph.rotate(rnd.randint(-16, 16), expand=True, resample=Image.BICUBIC)
+            image.paste(glyph, (cursor, note_y + rnd.randint(-4, 6)), glyph)
+            cursor += 22 + rnd.randint(-3, 5)
+        return MadeUpDocs._images_to_pdf([image])
+
+    @staticmethod
+    def clean_page_footer_pdf() -> bytes:
+        image = Image.new("RGB", (1400, 1600), "white")
+        draw = ImageDraw.Draw(image)
+        try:
+            font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 34)
+            small = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 28)
+        except OSError:
+            font = ImageFont.load_default()
+            small = font
+        draw.text((220, 180), "Maple Harbor printed association scan page.", fill=(0, 0, 0), font=font)
+        draw.text((220, 250), "These printed letters stay clear for local OCR.", fill=(0, 0, 0), font=font)
+        draw.text((220, 320), "No handwritten note appears on this made-up page.", fill=(0, 0, 0), font=font)
+        draw.text((220, 390), "The manager keeps every printed word on the page.", fill=(0, 0, 0), font=font)
+        draw.text((640, 1500), "Page 7", fill=(0, 0, 0), font=small)
+        return MadeUpDocs._images_to_pdf([image])
+
+    @staticmethod
     def clean_margin_print_pdf(kind: str) -> bytes:
         image = Image.new("RGB", (1400, 1600), "white")
         draw = ImageDraw.Draw(image)
