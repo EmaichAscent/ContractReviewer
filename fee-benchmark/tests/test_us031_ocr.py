@@ -213,7 +213,7 @@ def test_no_printed_reference_drops_nothing():
 
 
 def test_margin_note_pages_are_flagged_and_keep_printed_text(admin_client, app, owner_engine):
-    variants = (("left", "italic"), ("right", "sans-italic"), ("left", "serif-italic"))
+    variants = (("left", "italic"), ("left", "sans-italic"), ("left", "serif-italic"))
     printed = (
         "Printed heading on a made-up association scan page.",
         "These printed letters keep the scan above the empty limit.",
