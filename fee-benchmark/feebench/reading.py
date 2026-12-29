@@ -859,34 +859,44 @@ class OcrEngine:
         if right - left < 40:
             return False
         ignore = []
+        short_margin_tokens = 0
         for token, score, box in margin_tokens:
             center = box[0] + box[2] / 2
             short = len(token.strip(".,;:§ ")) <= 6
-            if short and score >= 75 and (center < left - 8 or center > right + 8):
-                ignore.append(box)
+            if short and (center < left - 8 or center > right + 8):
+                short_margin_tokens += 1
+                if score >= 75 or token.strip(".,;:§ ").isdigit() or len(token.strip(".,;:§ ")) <= 2:
+                    ignore.append(box)
         pixels = gray.load()
         seen = set()
-        step = 2
+        step = 1
+        kept_area = 0
+        kept_parts = 0
         for y in range(top, bottom, step):
-            for x in range(8, width - 8, step):
+            for x in range(4, width - 4, step):
                 if left - 18 <= x <= right + 18:
                     continue
                 if (x, y) in seen or pixels[x, y] >= 185:
                     continue
                 area, box = OcrEngine._component(pixels, width, height, x, y, seen, step, left, right, top, bottom)
-                if area < 40:
+                if area < 12:
                     continue
                 box_w = box[2] - box[0]
                 box_h = box[3] - box[1]
-                if box_w < 8 or box_h < 8:
+                if box_w < 4 or box_h < 6:
                     continue
-                density = area / max(1, (box_w / step) * (box_h / step))
-                if density < 0.08 or density > 0.85:
+                density = area / max(1, box_w * box_h)
+                if density < 0.08 or density > 0.90:
                     continue
                 if any(OcrEngine._boxes_overlap(box, other) for other in ignore):
                     continue
-                return True
-        return False
+                kept_area += area
+                kept_parts += 1
+        # A lone short printed mark, such as a page number, stays Normal.
+        if short_margin_tokens <= 1 and kept_parts <= 2 and kept_area < 160:
+            return False
+        # One short margin word is enough. Isolated specks are not.
+        return kept_parts >= 2 or kept_area >= 80
 
     @staticmethod
     def _component(pixels, width, height, start_x, start_y, seen, step, left, right, top, bottom):
@@ -903,7 +913,7 @@ class OcrEngine:
             min_y = min(min_y, y)
             max_y = max(max_y, y)
             for nx, ny in ((x + step, y), (x - step, y), (x, y + step), (x, y - step)):
-                if nx < 8 or ny < top or nx >= width - 8 or ny >= bottom:
+                if nx < 4 or ny < top or nx >= width - 4 or ny >= bottom:
                     continue
                 if left - 18 <= nx <= right + 18:
                     continue
