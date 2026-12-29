@@ -452,19 +452,19 @@ class MadeUpDocs:
             print_font = ImageFont.load_default()
             hand_font = print_font
         printed = [
-            "Printed heading on a made-up association scan page.",
-            "These printed letters keep the scan above the empty limit.",
-            "Printed board note for the made-up association file.",
-            "The manager keeps every printed word here.",
+            "Printed heading on a made-up page.",
+            "These printed letters stay readable.",
+            "Printed board note for the file.",
+            "The manager keeps every printed word.",
         ]
-        y = 80
+        y = 220
         for line in printed:
-            draw.text((280, y), line, fill=(0, 0, 0), font=print_font)
+            draw.text((340, y), line, fill=(0, 0, 0), font=print_font)
             y += 70
         words = ["margin", "note", "owner"]
         rnd = random.Random(sum(ord(ch) for ch in side + style))
-        x = 30 if side == "left" else 1120
-        y = 420
+        x = 36 if side == "left" else 1080
+        y = 520
         for word in words:
             cursor = x
             for char in word:
@@ -475,6 +475,34 @@ class MadeUpDocs:
                 image.paste(glyph, (cursor, y + rnd.randint(-8, 10)), glyph)
                 cursor += 24 + rnd.randint(-4, 6)
             y += 80
+        return MadeUpDocs._images_to_pdf([image])
+
+    @staticmethod
+    def clean_margin_print_pdf(kind: str) -> bytes:
+        image = Image.new("RGB", (1400, 1600), "white")
+        draw = ImageDraw.Draw(image)
+        try:
+            font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 34)
+            small = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 28)
+        except OSError:
+            font = ImageFont.load_default()
+            small = font
+        draw.text((220, 180), "Maple Harbor printed association scan page.", fill=(0, 0, 0), font=font)
+        draw.text((220, 250), "These printed letters stay clear for local OCR.", fill=(0, 0, 0), font=font)
+        draw.text((220, 320), "No handwritten note appears on this made-up page.", fill=(0, 0, 0), font=font)
+        draw.text((220, 390), "The manager keeps every printed word on the page.", fill=(0, 0, 0), font=font)
+        if kind == "footer-number":
+            draw.text((680, 1500), "12", fill=(0, 0, 0), font=small)
+        elif kind == "margin-number":
+            draw.text((1280, 280), "12", fill=(0, 0, 0), font=small)
+        elif kind == "header-footer":
+            draw.text((220, 40), "Maple Harbor running header", fill=(0, 0, 0), font=small)
+            draw.text((220, 1520), "Made-up footer for the association file", fill=(0, 0, 0), font=small)
+        elif kind == "side-heading":
+            draw.text((40, 250), "§ 3.2", fill=(0, 0, 0), font=small)
+        elif kind == "stamp":
+            draw.rectangle((1080, 30, 1320, 110), outline=(0, 0, 0), width=3)
+            draw.text((1100, 52), "FILED", fill=(0, 0, 0), font=small)
         return MadeUpDocs._images_to_pdf([image])
 
     @staticmethod

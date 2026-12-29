@@ -816,32 +816,104 @@ class OcrEngine:
 
     @staticmethod
     def _margin_ink(image, lines) -> bool:
-        """Flag ink sitting outside the printed text column.
+        """Flag meaningful handwriting ink outside the printed text column.
 
-        OCR can miss a handwritten margin note. The printed words stay saved.
+        The column comes from OCR word boxes. Tiny specks, edge shadows, and
+        the header and footer bands are ignored. A short printed margin token,
+        such as a section number, does not flag the page. Printed text stays.
         """
-        printed_boxes = []
-        for items in lines.values():
-            stats = OcrEngine._line_stats(image, items)
-            if stats["printed"] or stats["heading"]:
-                printed_boxes.extend(box for _token, _score, box in items)
-        if not printed_boxes:
-            return False
-        left = min(box[0] for box in printed_boxes)
-        right = max(box[0] + box[2] for box in printed_boxes)
         gray = image.convert("L")
-        pixels = gray.load()
         width, height = gray.size
-        dark = 0
-        for y in range(height):
-            for x in range(width):
-                if left - 30 <= x <= right + 30:
+        top = int(height * 0.20)
+        bottom = int(height * 0.84)
+        body = []
+        margin_tokens = []
+        line_spans = []
+        for items in lines.values():
+            line_boxes = []
+            for token, score, box in items:
+                mid_y = box[1] + box[3] / 2
+                if mid_y < top or mid_y > bottom:
                     continue
-                if pixels[x, y] < 140:
-                    dark += 1
-                    if dark >= 400:
-                        return True
+                body.append(box)
+                margin_tokens.append((token, score, box))
+                line_boxes.append(box)
+            if line_boxes:
+                line_spans.append((
+                    min(box[0] for box in line_boxes),
+                    max(box[0] + box[2] for box in line_boxes),
+                    len(line_boxes),
+                ))
+        if len(body) < 4:
+            return False
+        # A body line is wide or has several words. A short side note does not
+        # widen the printed column.
+        column_lines = [span for span in line_spans if span[2] >= 4 or span[1] - span[0] >= width * 0.28]
+        if not column_lines:
+            column_lines = line_spans
+        left = min(span[0] for span in column_lines)
+        right = max(span[1] for span in column_lines)
+        if right - left < 40:
+            return False
+        ignore = []
+        for token, score, box in margin_tokens:
+            center = box[0] + box[2] / 2
+            short = len(token.strip(".,;:§ ")) <= 6
+            if short and score >= 75 and (center < left - 8 or center > right + 8):
+                ignore.append(box)
+        pixels = gray.load()
+        seen = set()
+        step = 2
+        for y in range(top, bottom, step):
+            for x in range(8, width - 8, step):
+                if left - 18 <= x <= right + 18:
+                    continue
+                if (x, y) in seen or pixels[x, y] >= 150:
+                    continue
+                area, box = OcrEngine._component(pixels, width, height, x, y, seen, step, left, right, top, bottom)
+                if area < 40:
+                    continue
+                box_w = box[2] - box[0]
+                box_h = box[3] - box[1]
+                if box_w < 8 or box_h < 8:
+                    continue
+                density = area / max(1, (box_w / step) * (box_h / step))
+                if density < 0.08 or density > 0.85:
+                    continue
+                if any(OcrEngine._boxes_overlap(box, other) for other in ignore):
+                    continue
+                return True
         return False
+
+    @staticmethod
+    def _component(pixels, width, height, start_x, start_y, seen, step, left, right, top, bottom):
+        stack = [(start_x, start_y)]
+        seen.add((start_x, start_y))
+        area = 0
+        min_x = max_x = start_x
+        min_y = max_y = start_y
+        while stack:
+            x, y = stack.pop()
+            area += 1
+            min_x = min(min_x, x)
+            max_x = max(max_x, x)
+            min_y = min(min_y, y)
+            max_y = max(max_y, y)
+            for nx, ny in ((x + step, y), (x - step, y), (x, y + step), (x, y - step)):
+                if nx < 8 or ny < top or nx >= width - 8 or ny >= bottom:
+                    continue
+                if left - 18 <= nx <= right + 18:
+                    continue
+                if (nx, ny) in seen or pixels[nx, ny] >= 150:
+                    continue
+                seen.add((nx, ny))
+                stack.append((nx, ny))
+        return area, (min_x, min_y, max_x, max_y)
+
+    @staticmethod
+    def _boxes_overlap(component, box) -> bool:
+        left, top, right, bottom = component
+        return not (right < box[0] or left > box[0] + box[2] or bottom < box[1] or top > box[1] + box[3])
 
     @staticmethod
     def _margin_note(image, lines) -> bool:

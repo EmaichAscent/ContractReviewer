@@ -213,12 +213,12 @@ def test_no_printed_reference_drops_nothing():
 
 
 def test_margin_note_pages_are_flagged_and_keep_printed_text(admin_client, app, owner_engine):
-    variants = (("left", "italic"), ("left", "sans-italic"), ("left", "serif-italic"))
+    variants = (("left", "italic"), ("right", "sans-italic"), ("left", "serif-italic"))
     printed = (
-        "Printed heading on a made-up association scan page.",
-        "These printed letters keep the scan above the empty limit.",
-        "Printed board note for the made-up association file.",
-        "The manager keeps every printed word here.",
+        "Printed heading on a made-up page.",
+        "These printed letters stay readable.",
+        "Printed board note for the file.",
+        "The manager keeps every printed word.",
     )
     for index, (side, style) in enumerate(variants):
         pdf = MadeUpDocs.margin_note_pdf(side, style)
@@ -230,6 +230,16 @@ def test_margin_note_pages_are_flagged_and_keep_printed_text(admin_client, app, 
         for sentence in printed:
             for word in sentence.replace(".", "").split():
                 assert word.casefold() in body.casefold(), (side, style, word, body)
+
+
+def test_printed_margin_marks_stay_normal_quality(admin_client, app, owner_engine):
+    for kind in ("footer-number", "margin-number", "header-footer", "side-heading", "stamp"):
+        pdf = MadeUpDocs.clean_margin_print_pdf(kind)
+        file_id = store(admin_client, f"clean-{kind}.pdf", pdf)
+        drain(app)
+        page = pages(owner_engine, file_id)[0]
+        assert page["low_quality"] is False, (kind, page["body"])
+        assert "printed" in page["body"].casefold()
 
 
 def test_handwriting_line_key_includes_paragraph_number():
@@ -252,6 +262,8 @@ def test_printed_page_with_handwritten_margin_notes_drops_those_words(admin_clie
     assert "printed heading" in body
     assert "printed letters" in body
     assert "printed board note" in body
+    for word in "Printed heading on a made-up page.".replace(".", "").split():
+        assert word.casefold() in body
 
 
 def test_rotation_fallback_turns_a_sideways_page_upright(monkeypatch):
