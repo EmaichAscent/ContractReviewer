@@ -734,8 +734,7 @@ class OcrEngine:
         else:
             # Low confidence alone never drops words. Degraded printed pages stay intact.
             body = raw
-        low_quality = (bool(drop_lines) or confidence < 70 or OcrEngine._degraded_lines(lines)
-                       or OcrEngine._short_weak_line(lines))
+        low_quality = bool(drop_lines) or confidence < 70 or OcrEngine._margin_note(upright, lines)
         return body, confidence, rotation, low_quality, DocumentReader._text_len(raw)
 
     @staticmethod
@@ -789,8 +788,10 @@ class OcrEngine:
         # Mixed, smudged, blurred, and heading pages keep every line.
         if len(handwriting_like) <= len(lines) / 2:
             return set()
+        # No clean printed line means the page may be degraded print.
+        # Drop nothing and let the caller mark Low-quality when confidence is low.
         if len(printed) < 1:
-            return set(handwriting_like)
+            return set()
         printed_height = sorted(item["height"] for item in printed)[len(printed) // 2]
         printed_ink = sorted(item["ink"] for item in printed)[len(printed) // 2]
         if printed_height <= 0 or printed_ink < 0.12:
@@ -811,6 +812,36 @@ class OcrEngine:
             data.get("par_num", [0] * count)[index],
             data.get("line_num", [0] * count)[index],
         )
+
+    @staticmethod
+    def _margin_note(image, lines) -> bool:
+        """Flag a printed page that also has a handwriting-like margin line.
+
+        The line stays in the saved text. Clean, smudged, and heading pages
+        do not match this signal.
+        """
+        printed = []
+        stats_by_key = {}
+        for key, items in lines.items():
+            stats = OcrEngine._line_stats(image, items)
+            stats_by_key[key] = stats
+            if stats["printed"] or stats["heading"]:
+                printed.append(stats)
+        if not printed:
+            return False
+        printed_height = sorted(item["height"] for item in printed)[len(printed) // 2]
+        printed_left = sorted(item["left"] for item in printed)[len(printed) // 2]
+        if printed_height <= 0:
+            return False
+        for stats in stats_by_key.values():
+            if stats["printed"] or stats["heading"]:
+                continue
+            taller = stats["height"] >= printed_height * 1.25
+            shifted = abs(stats["left"] - printed_left) >= 30
+            irregular = stats["baseline"] >= 6 or stats["confidence"] < 85
+            if taller and shifted and irregular:
+                return True
+        return False
 
     @staticmethod
     def _short_weak_line(lines) -> bool:

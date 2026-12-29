@@ -416,7 +416,7 @@ class MadeUpDocs:
         return MadeUpDocs._images_to_pdf([image])
 
     @staticmethod
-    def even_degraded_pdf() -> bytes:
+    def even_degraded_pdf(blur: float = 1.4, contrast: float = 0.55, fill=(70, 70, 70)) -> bytes:
         from PIL import ImageEnhance, ImageFilter
 
         image = Image.new("RGB", (1400, 1600), "white")
@@ -428,10 +428,53 @@ class MadeUpDocs:
         y = 80
         for number in range(1, 11):
             draw.text((70, y), f"Even degraded line {number} keeps every made-up association word.",
-                      fill=(70, 70, 70), font=font)
+                      fill=fill, font=font)
             y += 60
-        image = image.filter(ImageFilter.GaussianBlur(1.4))
-        image = ImageEnhance.Contrast(image).enhance(0.55)
+        image = image.filter(ImageFilter.GaussianBlur(blur))
+        image = ImageEnhance.Contrast(image).enhance(contrast)
+        return MadeUpDocs._images_to_pdf([image])
+
+    @staticmethod
+    def margin_note_pdf(side: str = "left", style: str = "italic") -> bytes:
+        import random
+
+        fonts = {
+            "italic": "/usr/share/fonts/truetype/liberation/LiberationSerif-Italic.ttf",
+            "sans-italic": "/usr/share/fonts/truetype/croscore/Arimo-Italic.ttf",
+            "serif-italic": "/usr/share/fonts/truetype/croscore/Tinos-Italic.ttf",
+        }
+        image = Image.new("RGB", (1400, 1600), "white")
+        draw = ImageDraw.Draw(image)
+        try:
+            print_font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 34)
+            hand_font = ImageFont.truetype(fonts.get(style, fonts["italic"]), 48)
+        except OSError:
+            print_font = ImageFont.load_default()
+            hand_font = print_font
+        printed = [
+            "Printed heading on a made-up association scan page.",
+            "These printed letters keep the scan above the empty limit.",
+            "Printed board note for the made-up association file.",
+            "The manager keeps every printed association word on this page.",
+        ]
+        y = 80
+        for line in printed:
+            draw.text((220, y), line, fill=(0, 0, 0), font=print_font)
+            y += 70
+        words = ["margin", "note", "owner"]
+        rnd = random.Random(sum(ord(ch) for ch in side + style))
+        x = 40 if side == "left" else 1080
+        y = 360
+        for word in words:
+            cursor = x
+            for char in word:
+                glyph = Image.new("RGBA", (64, 84), (0, 0, 0, 0))
+                glyph_draw = ImageDraw.Draw(glyph)
+                glyph_draw.text((6, 6), char, fill=(25, 25, 25, 255), font=hand_font)
+                glyph = glyph.rotate(rnd.randint(-18, 18), expand=True, resample=Image.BICUBIC)
+                image.paste(glyph, (cursor, y + rnd.randint(-8, 10)), glyph)
+                cursor += 24 + rnd.randint(-4, 6)
+            y += 80
         return MadeUpDocs._images_to_pdf([image])
 
     @staticmethod

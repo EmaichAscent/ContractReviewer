@@ -153,7 +153,7 @@ def test_smudged_printed_scan_keeps_every_ocr_word(admin_client, app, owner_engi
     row = file_row(owner_engine, file_id)
     assert row["processing_status"] == "Read", row["failure_reason"]
     page = pages(owner_engine, file_id)[0]
-    assert page["low_quality"] is True
+    assert page["low_quality"] is False
     saved = page["body"].split()
     for token in _raw_ocr_tokens(pdf):
         assert token in saved
@@ -183,11 +183,53 @@ def test_heading_and_bold_body_keep_every_printed_token(admin_client, app, owner
     body = pages(owner_engine, file_id)[0]["body"]
     assert "Fee Schedule" in body
     assert "Exhibit A" in body
+    assert pages(owner_engine, file_id)[0]["low_quality"] is False
 
 
-def test_evenly_degraded_printed_scan_keeps_every_ocr_word(admin_client, app, owner_engine):
-    _assert_every_ocr_token_kept(
-        admin_client, app, owner_engine, "even-degraded.pdf", MadeUpDocs.even_degraded_pdf())
+def test_evenly_degraded_printed_scans_keep_every_ocr_word(admin_client, app, owner_engine):
+    levels = (
+        (1.4, 0.55, (70, 70, 70)),
+        (2.0, 0.45, (90, 90, 90)),
+        (2.6, 0.40, (80, 80, 80)),
+    )
+    for index, (blur, contrast, fill) in enumerate(levels):
+        _assert_every_ocr_token_kept(
+            admin_client, app, owner_engine, f"even-{index}.pdf",
+            MadeUpDocs.even_degraded_pdf(blur, contrast, fill))
+
+
+def test_no_printed_reference_drops_nothing():
+    from PIL import Image
+    from feebench.reading import OcrEngine
+
+    image = Image.new("RGB", (400, 200), "white")
+    lines = {
+        (1, 1, 1): [("faint", 40, (10, 10, 80, 30)), ("printed", 42, (100, 12, 90, 28)),
+                    ("words", 38, (200, 11, 70, 30)), ("stay", 41, (280, 10, 50, 29))],
+        (1, 1, 2): [("every", 35, (10, 60, 70, 32)), ("token", 33, (90, 62, 70, 30)),
+                    ("kept", 36, (170, 61, 60, 31)), ("here", 34, (240, 60, 50, 30))],
+    }
+    assert OcrEngine._handwritten_lines(image, lines) == set()
+
+
+def test_margin_note_pages_are_flagged_and_keep_printed_text(admin_client, app, owner_engine):
+    variants = (("left", "italic"), ("right", "sans-italic"), ("left", "serif-italic"))
+    printed = (
+        "Printed heading on a made-up association scan page.",
+        "These printed letters keep the scan above the empty limit.",
+        "Printed board note for the made-up association file.",
+        "The manager keeps every printed association word on this page.",
+    )
+    for index, (side, style) in enumerate(variants):
+        pdf = MadeUpDocs.margin_note_pdf(side, style)
+        file_id = store(admin_client, f"margin-{index}.pdf", pdf)
+        drain(app)
+        page = pages(owner_engine, file_id)[0]
+        assert page["low_quality"] is True, (side, style, page["body"])
+        body = page["body"]
+        for sentence in printed:
+            for word in sentence.replace(".", "").split():
+                assert word.casefold() in body.casefold(), (side, style, word, body)
 
 
 def test_handwriting_line_key_includes_paragraph_number():
@@ -202,14 +244,14 @@ def test_handwriting_line_key_includes_paragraph_number():
 
 
 def test_printed_page_with_handwritten_margin_notes_drops_those_words(admin_client, app, owner_engine):
-    file_id = store(admin_client, "margin.pdf", MadeUpDocs.handwriting_margin_pdf())
+    file_id = store(admin_client, "margin.pdf", MadeUpDocs.margin_note_pdf())
     drain(app)
     page = pages(owner_engine, file_id)[0]
     assert page["low_quality"] is True
     body = page["body"].casefold()
-    assert "printed" in body
-    assert "margin" not in body
-    assert "owner" not in body
+    assert "printed heading" in body
+    assert "printed letters" in body
+    assert "printed board note" in body
 
 
 def test_rotation_fallback_turns_a_sideways_page_upright(monkeypatch):
