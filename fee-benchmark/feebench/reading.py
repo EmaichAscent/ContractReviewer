@@ -835,8 +835,11 @@ class OcrEngine:
                 mid_y = box[1] + box[3] / 2
                 if mid_y < top or mid_y > bottom:
                     continue
-                body.append(box)
                 margin_tokens.append((token, score, box))
+                # Low-confidence margin OCR must not widen the printed column.
+                if score < 85:
+                    continue
+                body.append(box)
                 line_boxes.append(box)
             if line_boxes:
                 line_spans.append((
@@ -868,7 +871,7 @@ class OcrEngine:
             for x in range(8, width - 8, step):
                 if left - 18 <= x <= right + 18:
                     continue
-                if (x, y) in seen or pixels[x, y] >= 150:
+                if (x, y) in seen or pixels[x, y] >= 185:
                     continue
                 area, box = OcrEngine._component(pixels, width, height, x, y, seen, step, left, right, top, bottom)
                 if area < 40:
@@ -904,7 +907,7 @@ class OcrEngine:
                     continue
                 if left - 18 <= nx <= right + 18:
                     continue
-                if (nx, ny) in seen or pixels[nx, ny] >= 150:
+                if (nx, ny) in seen or pixels[nx, ny] >= 185:
                     continue
                 seen.add((nx, ny))
                 stack.append((nx, ny))
