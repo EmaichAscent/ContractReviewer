@@ -734,7 +734,8 @@ class OcrEngine:
         else:
             # Low confidence alone never drops words. Degraded printed pages stay intact.
             body = raw
-        low_quality = bool(drop_lines) or confidence < 70 or OcrEngine._margin_note(upright, lines)
+        low_quality = (bool(drop_lines) or confidence < 70 or OcrEngine._margin_note(upright, lines)
+                       or OcrEngine._margin_ink(upright, lines))
         return body, confidence, rotation, low_quality, DocumentReader._text_len(raw)
 
     @staticmethod
@@ -812,6 +813,35 @@ class OcrEngine:
             data.get("par_num", [0] * count)[index],
             data.get("line_num", [0] * count)[index],
         )
+
+    @staticmethod
+    def _margin_ink(image, lines) -> bool:
+        """Flag ink sitting outside the printed text column.
+
+        OCR can miss a handwritten margin note. The printed words stay saved.
+        """
+        printed_boxes = []
+        for items in lines.values():
+            stats = OcrEngine._line_stats(image, items)
+            if stats["printed"] or stats["heading"]:
+                printed_boxes.extend(box for _token, _score, box in items)
+        if not printed_boxes:
+            return False
+        left = min(box[0] for box in printed_boxes)
+        right = max(box[0] + box[2] for box in printed_boxes)
+        gray = image.convert("L")
+        pixels = gray.load()
+        width, height = gray.size
+        dark = 0
+        for y in range(height):
+            for x in range(width):
+                if left - 30 <= x <= right + 30:
+                    continue
+                if pixels[x, y] < 140:
+                    dark += 1
+                    if dark >= 400:
+                        return True
+        return False
 
     @staticmethod
     def _margin_note(image, lines) -> bool:
