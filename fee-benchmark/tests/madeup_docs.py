@@ -455,16 +455,16 @@ class MadeUpDocs:
             "Printed heading on a made-up association scan page.",
             "These printed letters keep the scan above the empty limit.",
             "Printed board note for the made-up association file.",
-            "The manager keeps every printed association word on this page.",
+            "The manager keeps every printed word here.",
         ]
         y = 80
         for line in printed:
-            draw.text((220, y), line, fill=(0, 0, 0), font=print_font)
+            draw.text((280, y), line, fill=(0, 0, 0), font=print_font)
             y += 70
         words = ["margin", "note", "owner"]
         rnd = random.Random(sum(ord(ch) for ch in side + style))
-        x = 40 if side == "left" else 1080
-        y = 360
+        x = 30 if side == "left" else 1120
+        y = 420
         for word in words:
             cursor = x
             for char in word:

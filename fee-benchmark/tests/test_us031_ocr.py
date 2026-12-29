@@ -218,7 +218,7 @@ def test_margin_note_pages_are_flagged_and_keep_printed_text(admin_client, app, 
         "Printed heading on a made-up association scan page.",
         "These printed letters keep the scan above the empty limit.",
         "Printed board note for the made-up association file.",
-        "The manager keeps every printed association word on this page.",
+        "The manager keeps every printed word here.",
     )
     for index, (side, style) in enumerate(variants):
         pdf = MadeUpDocs.margin_note_pdf(side, style)
