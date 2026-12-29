@@ -50,8 +50,6 @@ def test_tc_027_4_password_protected_pdf_fails_with_password_protected(admin_cli
 
 
 def test_tc_027_5_failing_step_retries_three_times_two_minutes_apart(admin_client, app, owner_engine, clock, caplog):
-    import logging
-    caplog.set_level(logging.INFO)
     file_id = store(admin_client, "made-up-corrupt.pdf", MadeUpDocs.corrupt_pdf())
     drain(app)
     row = file_row(owner_engine, file_id)

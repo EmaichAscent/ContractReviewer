@@ -97,8 +97,10 @@ def test_handwriting_fonts_mark_mostly_handwritten_pages_low_quality(admin_clien
         page = pages(owner_engine, file_id)[0]
         assert page["low_quality"] is True, style
         body = page["body"].casefold()
-        assert "handwritten" not in body
-        assert "printed" in body
+        for word in ("handwritten", "maple", "harbor", "signature", "ledger"):
+            assert word not in body, (style, word, body)
+        assert "printed heading" in body
+        assert "printed letters" in body
 
 
 def test_printed_page_with_handwritten_signature_is_low_quality(admin_client, app, owner_engine):
@@ -108,6 +110,27 @@ def test_printed_page_with_handwritten_signature_is_low_quality(admin_client, ap
     assert page["low_quality"] is True
     assert "printed" in page["body"].casefold()
     assert "signature" not in page["body"].casefold()
+
+
+def test_clean_contract_scan_keeps_markers_rates_and_normal_quality(admin_client, app, owner_engine):
+    file_id = store(admin_client, "contract-scan.pdf", MadeUpDocs.contract_markup_scan_pdf())
+    drain(app)
+    page = pages(owner_engine, file_id)[0]
+    assert page["low_quality"] is False
+    body = page["body"]
+    for token in ("(a)", "1.", "8(b)", "3.2", "$1,250.00", "$2.50/unit", "$0.25/page", "5%"):
+        assert token in body or token.replace("§ ", "") in body
+
+
+def test_printed_page_with_handwritten_margin_notes_drops_those_words(admin_client, app, owner_engine):
+    file_id = store(admin_client, "margin.pdf", MadeUpDocs.handwriting_margin_pdf())
+    drain(app)
+    page = pages(owner_engine, file_id)[0]
+    assert page["low_quality"] is True
+    body = page["body"].casefold()
+    assert "printed" in body
+    assert "margin" not in body
+    assert "owner" not in body
 
 
 def test_rotation_fallback_turns_a_sideways_page_upright(monkeypatch):

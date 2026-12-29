@@ -366,19 +366,17 @@ class DocumentReader:
         words. Extra words on the PDF page, such as deleted tracked changes,
         are skipped and never copied into the saved text.
         """
-        tokens = []
-        for block in blocks:
-            tokens.extend(DocumentReader._cased_words(block.get("text") or ""))
+        document, spans = DocumentReader._accepted_document(blocks)
         grouped = [[] for _ in range(page_count)]
         cursor = 0
+        page_starts = []
         for index in range(page_count):
             pdf_words = DocumentReader._words(pdf_pages[index].body) if index < len(pdf_pages) else []
-            taken = []
+            start = cursor
             pdf_index = 0
-            while cursor < len(tokens) and pdf_index < len(pdf_words):
-                current = tokens[cursor].casefold()
+            while cursor < len(spans) and pdf_index < len(pdf_words):
+                current = spans[cursor][2]
                 if current == pdf_words[pdf_index]:
-                    taken.append(tokens[cursor])
                     cursor += 1
                     pdf_index += 1
                     continue
@@ -387,27 +385,61 @@ class DocumentReader:
                 if current in lookahead:
                     pdf_index += 1
                     continue
-                # Accepted text may contain a word the PDF extractor split differently.
-                next_accepted = [word.casefold() for word in tokens[cursor + 1: cursor + 3]]
+                next_accepted = [spans[item][2] for item in range(cursor + 1, min(len(spans), cursor + 3))]
                 if pdf_words[pdf_index] in next_accepted:
-                    taken.append(tokens[cursor])
                     cursor += 1
                     continue
                 pdf_index += 1
-            if taken:
-                grouped[index].append(" ".join(taken))
-        if cursor < len(tokens):
-            grouped[-1].append(" ".join(tokens[cursor:]))
+            page_starts.append(start)
+        # Save the original accepted slice for each page, including punctuation,
+        # Unicode, and paragraph breaks. Tokens are only used to find the split.
+        for index in range(page_count):
+            start = page_starts[index]
+            end = page_starts[index + 1] if index + 1 < page_count else len(spans)
+            if end <= start:
+                continue
+            left = spans[start][0]
+            right = spans[end][0] if end < len(spans) else len(document)
+            grouped[index].append(document[left:right].strip("\n"))
+        if not any(grouped) and document.strip():
+            grouped[0].append(document)
         return grouped
 
     @staticmethod
-    def _words(text: str) -> list[str]:
-        return [word.casefold() for word in DocumentReader._cased_words(text)]
+    def _accepted_document(blocks) -> tuple[str, list[tuple[int, int, str]]]:
+        parts = []
+        spans = []
+        offset = 0
+        for index, block in enumerate(blocks):
+            if index:
+                parts.append("\n")
+                offset += 1
+            text = block.get("text") or ""
+            parts.append(text)
+            for start, end, key in DocumentReader._align_spans(text):
+                spans.append((offset + start, offset + end, key))
+            offset += len(text)
+        return "".join(parts), spans
 
     @staticmethod
-    def _cased_words(text: str) -> list[str]:
+    def _align_spans(text: str) -> list[tuple[int, int, str]]:
         import re
-        return re.findall(r"[A-Za-z0-9$%./-]+", text or "")
+        spans = []
+        for match in re.finditer(r"\S+", text or ""):
+            key = DocumentReader._align_key(match.group())
+            if key:
+                spans.append((match.start(), match.end(), key))
+        return spans
+
+    @staticmethod
+    def _align_key(token: str) -> str:
+        import re
+        # Alignment ignores punctuation. Saved text does not use this key.
+        return re.sub(r"[^\w$%./-]+", "", token or "", flags=re.UNICODE).casefold()
+
+    @staticmethod
+    def _words(text: str) -> list[str]:
+        return [key for _start, _end, key in DocumentReader._align_spans(text)]
 
     @staticmethod
     def _overlap(needles: list[str], haystack: list[str]) -> float:
@@ -647,36 +679,48 @@ class OcrEngine:
         data = pytesseract.image_to_data(upright, lang="eng", output_type=pytesseract.Output.DICT)
         words = []
         confs = []
-        for text, conf in zip(data.get("text", []), data.get("conf", [])):
-            token = (text or "").strip()
+        lines = {}
+        count = len(data.get("text", []))
+        for index in range(count):
+            token = (data["text"][index] or "").strip()
             try:
-                score = float(conf)
+                score = float(data["conf"][index])
             except (TypeError, ValueError):
                 score = -1
-            if token:
-                words.append((token, score))
-                if score >= 0:
-                    confs.append(score)
+            if not token:
+                continue
+            line_key = (data.get("block_num", [0] * count)[index], data.get("line_num", [0] * count)[index])
+            words.append((token, score, line_key))
+            lines.setdefault(line_key, []).append((token, score))
+            if score >= 0:
+                confs.append(score)
         confidence = (sum(confs) / len(confs)) if confs else 0.0
-        handwritten = OcrEngine._mostly_handwritten(upright, words, confs)
-        raw = " ".join(token for token, _score in words)
-        if handwritten:
-            kept = [token for token, score in words if not OcrEngine._clearly_handwritten(token, score)]
-            # Hold back only clearly handwritten words. Printed words and amounts stay.
-            body = " ".join(kept) if kept else raw
+        raw = " ".join(token for token, _score, _line in words)
+        drop_lines = OcrEngine._handwritten_lines(lines, confidence)
+        if drop_lines:
+            kept = [token for token, _score, line in words if line not in drop_lines]
+            body = " ".join(kept)
         else:
-            # A degraded printed scan stays readable and is only flagged.
+            # Low confidence alone never drops words. Degraded printed pages stay intact.
             body = raw
-        low_quality = handwritten or (confidence < 70)
+        low_quality = bool(drop_lines) or (confidence < 70)
         return body, confidence, rotation, low_quality, DocumentReader._text_len(raw)
 
     @staticmethod
     def _neutral_token(token: str) -> bool:
         import re
-        text = token.strip()
+        text = token.strip().strip(".,;:!?")
         if not text:
             return True
         if re.fullmatch(r"[\W_]+", text):
+            return True
+        if re.fullmatch(r"\d+\([A-Za-z0-9]+\)", text):
+            return True
+        if re.fullmatch(r"\(?[A-Za-z0-9]{1,3}\)?[.)]?", text) and any(char.isdigit() for char in text):
+            return True
+        if re.fullmatch(r"\(?[a-z]\)", text, flags=re.IGNORECASE):
+            return True
+        if re.fullmatch(r"§?\d+(\.\d+)*", text):
             return True
         if re.fullmatch(r"[$€£]?\d[\d,]*(\.\d+)?%?", text):
             return True
@@ -684,40 +728,61 @@ class OcrEngine:
             return True
         if re.fullmatch(r"\d+(\.\d+)?%", text):
             return True
+        if re.fullmatch(r"[$€£]?\d[\d,]*(\.\d+)?/\w+", text):
+            return True
+        if len(text) == 1 and text.isalpha():
+            return True
         return False
 
     @staticmethod
-    def _plain_word(token: str) -> bool:
-        letters = sum(1 for char in token if char.isalpha())
-        return letters >= 2 and letters >= len(token) * 0.6
+    def _handwritten_lines(lines, page_confidence: float) -> set:
+        """Return line keys that are handwritten blocks.
+
+        A clean, high-confidence page is left alone. Low confidence alone never
+        drops a printed line. A line is dropped only when its own words are
+        low-confidence and irregular, compared with the printed lines nearby.
+        """
+        content_scores = []
+        printed_scores = []
+        candidates = []
+        for key, items in lines.items():
+            content = [(token, score) for token, score in items if not OcrEngine._neutral_token(token)]
+            if not content:
+                continue
+            scores = [score for _token, score in content if score >= 0]
+            median = sorted(scores)[len(scores) // 2] if scores else 0
+            weak = sum(1 for token, score in content if score < 70)
+            strong = sum(1 for _token, score in content if score >= 85)
+            content_scores.extend(scores)
+            if median >= 85 and weak == 0:
+                printed_scores.append(median)
+                continue
+            # A printed line can contain one failed word. Drop the line only
+            # when most of its own words are weak, or when the line is a short
+            # handwritten fragment rather than printed text.
+            fragment = len(content) <= 2 and any(0 <= score < 40 for _token, score in content) and strong == 0
+            if fragment:
+                candidates.append(key)
+            elif len(content) >= 2 and median < 70 and weak >= max(2, (len(content) + 1) // 2) and strong <= 1:
+                candidates.append(key)
+        if not candidates:
+            return set()
+        page_median = sorted(content_scores)[len(content_scores) // 2] if content_scores else page_confidence
+        # High-confidence printed pages, including list markers and rates, stay intact.
+        if page_median >= 88 and len(candidates) == 0:
+            return set()
+        if page_confidence >= 92 and page_median >= 90:
+            # Still drop a clearly separate handwritten line on an otherwise clean page.
+            return {key for key in candidates if OcrEngine._line_median(lines[key]) < 65
+                    or any(0 <= score < 40 for _token, score in lines[key])}
+        return set(candidates)
 
     @staticmethod
-    def _clearly_handwritten(token: str, score: float) -> bool:
-        if OcrEngine._neutral_token(token):
-            return False
-        if score >= 80 and OcrEngine._plain_word(token):
-            return False
-        return score < 75 or not OcrEngine._plain_word(token)
-
-    @staticmethod
-    def _mostly_handwritten(image, words, confs) -> bool:
-        content = [(token, score) for token, score in words if not OcrEngine._neutral_token(token)]
-        if len(content) < 3:
-            return False
-        weak = sum(1 for token, score in content if score < 75 or not OcrEngine._plain_word(token))
-        content_confs = [score for _token, score in content if score >= 0]
-        median = sorted(content_confs)[len(content_confs) // 2] if content_confs else 0
-        spread = (max(content_confs) - min(content_confs)) if content_confs else 0
-        share = weak / len(content)
-        irregular = OcrEngine._stroke_irregularity(image)
-        handwritten_words = sum(1 for token, score in content if OcrEngine._clearly_handwritten(token, score))
-        if share >= 0.40 or median < 68:
-            return True
-        if handwritten_words >= 2:
-            return True
-        if weak >= 3 and share >= 0.28 and (spread >= 25 or irregular >= 0.42):
-            return True
-        return irregular >= 0.55 and share >= 0.20
+    def _line_median(items) -> float:
+        scores = [score for token, score in items if score >= 0 and not OcrEngine._neutral_token(token)]
+        if not scores:
+            return 100.0
+        return sorted(scores)[len(scores) // 2]
 
     @staticmethod
     def _stroke_irregularity(image) -> float:

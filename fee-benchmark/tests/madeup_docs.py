@@ -297,7 +297,7 @@ class MadeUpDocs:
         return MadeUpDocs._images_to_pdf([image])
 
     @staticmethod
-    def handwriting_font_pdf(style: str = "italic", mixed: bool = False) -> bytes:
+    def handwriting_font_pdf(style: str = "italic", mixed: bool = False, margin: bool = False) -> bytes:
         import random
 
         fonts = {
@@ -318,7 +318,7 @@ class MadeUpDocs:
         draw.text((70, 100), "These printed letters keep the scan above the empty limit.", fill=(0, 0, 0), font=print_font)
         words = ["handwritten", "maple", "harbor", "signature", "owner", "balance", "ledger", "note"]
         if mixed:
-            words = ["signature", "owner"]
+            words = ["signature", "owner"] if not margin else ["margin", "note", "owner"]
             draw.text((70, 180), "Printed board note for the made-up association file.", fill=(0, 0, 0), font=print_font)
         rnd = random.Random(sum(ord(ch) for ch in style) + (1 if mixed else 0))
         y = 260 if mixed else 180
@@ -333,6 +333,45 @@ class MadeUpDocs:
                 x += 26 + rnd.randint(-5, 7)
             y += 88
         return MadeUpDocs._images_to_pdf([image])
+
+    @staticmethod
+    def docx_punctuation() -> bytes:
+        from docx import Document
+
+        doc = Document()
+        doc.add_paragraph("Owner's fee is $1,250.00 (see schedule A & B) — café rate.")
+        doc.add_paragraph("Second paragraph keeps its own break on this made-up page.")
+        doc.add_page_break()
+        doc.add_paragraph("Next page marker PAGE-TWO stays separate.")
+        buf = io.BytesIO()
+        doc.save(buf)
+        return buf.getvalue()
+
+    @staticmethod
+    def contract_markup_scan_pdf() -> bytes:
+        image = Image.new("RGB", (1400, 1800), "white")
+        draw = ImageDraw.Draw(image)
+        try:
+            font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 40)
+        except OSError:
+            font = ImageFont.load_default()
+        lines = [
+            "1. The association shall keep the made-up records.",
+            "(a) A member may inspect the records.",
+            "8(b) The manager sends the annual notice.",
+            "§ 3.2 The reserve balance is $1,250.00.",
+            "The rate is $2.50/unit and $0.25/page.",
+            "A late fee of 5% applies after the due date.",
+        ]
+        y = 120
+        for line in lines:
+            draw.text((70, y), line, fill=(0, 0, 0), font=font)
+            y += 90
+        return MadeUpDocs._images_to_pdf([image])
+
+    @staticmethod
+    def handwriting_margin_pdf(style: str = "italic") -> bytes:
+        return MadeUpDocs.handwriting_font_pdf(style, mixed=True, margin=True)
 
     @staticmethod
     def docx_plain(text: str = "Maple Harbor made-up agreement text for page matching.") -> bytes:

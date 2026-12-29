@@ -239,6 +239,23 @@ def test_image_only_word_page_keeps_its_ocr_text(admin_client, app, owner_engine
     assert "cover text" in saved[0]["body"].casefold()
 
 
+def test_word_page_keeps_punctuation_unicode_and_paragraph_breaks(admin_client, app, owner_engine):
+    file_id = store(admin_client, "punct.docx", MadeUpDocs.docx_punctuation())
+    drain(app)
+    saved = pages(owner_engine, file_id)
+    assert len(saved) >= 2
+    first = saved[0]["body"]
+    assert "$1,250.00" in first
+    assert "Owner's" in first
+    assert "(see schedule A & B)" in first
+    assert "—" in first
+    assert "café" in first
+    assert "Second paragraph keeps its own break" in first
+    assert "\n" in first
+    assert "PAGE-TWO" in saved[1]["body"]
+    assert "PAGE-TWO" not in first
+
+
 def test_tc_029_7_signed_in_users_can_open_word_text_and_anonymous_gets_401(admin_client, reviewer_client, app):
     file_id = store(admin_client, "open.docx", MadeUpDocs.docx_plain())
     drain(app)

@@ -261,7 +261,7 @@ class Processing:
                                     step_started_at=NULL
                               WHERE id=:id""",
                     r=reason, c=retries + 1, n=moment + RETRY_WAIT, id=file_id)
-                log.info("file %s retry %s/3 scheduled", file_id, retries + 1)
+                log.warning("file %s retry %s/3 scheduled", file_id, retries + 1)
             else:
                 run(conn, """UPDATE stored_files
                                 SET processing_status='Failed', failure_reason=:r,
