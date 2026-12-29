@@ -345,11 +345,11 @@ class MadeUpDocs:
             font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 34)
         except OSError:
             font = ImageFont.load_default()
-        y = 90
-        for number in range(1, 8):
+        y = 70
+        for number in range(1, 13):
             draw.text((70, y), f"Printed association sentence {number} keeps every made-up word on this scan page.",
                       fill=(80, 80, 80), font=font)
-            y += 64
+            y += 58
         image = image.filter(ImageFilter.GaussianBlur(2.8))
         image = ImageEnhance.Contrast(image).enhance(0.35)
         rnd = random.Random(4)

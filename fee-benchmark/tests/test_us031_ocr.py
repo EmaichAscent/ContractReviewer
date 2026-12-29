@@ -137,6 +137,8 @@ def test_heavily_degraded_printed_scan_keeps_every_ocr_word(admin_client, app, o
     pdf = MadeUpDocs.degraded_print_pdf()
     file_id = store(admin_client, "degraded.pdf", pdf)
     drain(app)
+    row = file_row(owner_engine, file_id)
+    assert row["processing_status"] == "Read", row["failure_reason"]
     page = pages(owner_engine, file_id)[0]
     assert page["low_quality"] is True
     saved = page["body"].split()
@@ -148,6 +150,8 @@ def test_smudged_printed_scan_keeps_every_ocr_word(admin_client, app, owner_engi
     pdf = MadeUpDocs.smudged_print_pdf()
     file_id = store(admin_client, "smudged.pdf", pdf)
     drain(app)
+    row = file_row(owner_engine, file_id)
+    assert row["processing_status"] == "Read", row["failure_reason"]
     page = pages(owner_engine, file_id)[0]
     assert page["low_quality"] is True
     saved = page["body"].split()

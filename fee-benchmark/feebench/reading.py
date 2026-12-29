@@ -719,7 +719,8 @@ class OcrEngine:
         else:
             # Low confidence alone never drops words. Degraded printed pages stay intact.
             body = raw
-        low_quality = bool(drop_lines) or confidence < 70 or OcrEngine._degraded_lines(lines)
+        low_quality = (bool(drop_lines) or confidence < 70 or OcrEngine._degraded_lines(lines)
+                       or OcrEngine._short_weak_line(lines))
         return body, confidence, rotation, low_quality, DocumentReader._text_len(raw)
 
     @staticmethod
@@ -767,22 +768,20 @@ class OcrEngine:
             return set()
         printed_height = sorted(item["height"] for item in printed)[len(printed) // 2]
         printed_ink = sorted(item["ink"] for item in printed)[len(printed) // 2]
-        printed_base = sorted(item["baseline"] for item in printed)[len(printed) // 2]
-        printed_left = sorted(item["left"] for item in printed)[len(printed) // 2]
+        # Blurred or faint print can make every box look tall. Without a clear
+        # printed stroke, keep the line and let the page be marked Low-quality.
+        if printed_height <= 0 or printed_ink < 0.12:
+            return set()
         drop = set()
         for key, items in lines.items():
             stats = OcrEngine._line_stats(image, items)
-            if stats["printed"] or printed_height <= 0:
+            if stats["printed"]:
                 continue
             taller = stats["height"] >= printed_height * 1.32
-            thinner = printed_ink > 0 and stats["ink"] <= printed_ink * 0.78
-            uneven = stats["baseline"] >= printed_base + 5 and stats["words"] >= 2
-            shifted = abs(stats["left"] - printed_left) >= 28 and stats["words"] <= 3
-            # Handwriting on these pages is larger, lighter, or sits off the
-            # printed baseline. Smudged print can be unreadable without those signs.
-            if taller and (thinner or uneven or stats["confidence"] < 85 or shifted):
-                drop.add(key)
-            elif taller and stats["height"] >= printed_height * 1.45:
+            thinner = stats["ink"] <= printed_ink * 0.78
+            # Handwriting is larger and lighter than the printed lines beside it.
+            # Low confidence, a smudge, or a tall blurry box is not enough to drop.
+            if taller and thinner:
                 drop.add(key)
         return drop
 
@@ -793,6 +792,22 @@ class OcrEngine:
             data.get("par_num", [0] * count)[index],
             data.get("line_num", [0] * count)[index],
         )
+
+    @staticmethod
+    def _short_weak_line(lines) -> bool:
+        """Flag a page that has printed lines plus a short, very weak fragment.
+
+        The fragment stays in the saved text unless it also looks handwritten.
+        """
+        printed = 0
+        weak_short = 0
+        for items in lines.values():
+            scores = [score for _token, score, _box in items if score >= 0]
+            if len(items) >= 4 and scores and sorted(scores)[len(scores) // 2] >= 88:
+                printed += 1
+            if len(items) <= 3 and any(0 <= score < 40 for _token, score, _box in items):
+                weak_short += 1
+        return printed >= 1 and weak_short >= 1
 
     @staticmethod
     def _degraded_lines(lines) -> bool:
