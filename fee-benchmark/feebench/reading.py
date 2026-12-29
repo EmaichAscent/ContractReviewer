@@ -213,8 +213,7 @@ class DocumentReader:
                 # Page numbers come from the PDF copy. Each saved page keeps only that
                 # page's accepted Word text, so deleted tracked changes never come back
                 # from the PDF and later pages are not repeated on page 1.
-                result.pages = DocumentReader._word_pages(
-                    result.blocks, pdf_pages.pages, result.deleted_snippets)
+                result.pages = DocumentReader._word_pages(result.blocks, pdf_pages.pages)
                 result.tables = result.tables or DocumentReader._pdf_tables(pdf_path)
                 if not result.pages:
                     raise ReadFailure("Corrupt file")
@@ -248,7 +247,6 @@ class DocumentReader:
         tables = [block["table"] for block in blocks if block.get("table")]
         result.blocks = blocks
         result.tables = tables
-        result.deleted_snippets = DocumentReader._deleted_snippets(root)
         result.contains_tracked_changes = tracked or DocumentReader._xml_has_tracked(root)
         fallback = "\n".join(block["text"] for block in blocks if block.get("text"))
         result.pages = [PageRead(1, fallback, "Has text" if DocumentReader._text_len(fallback) >= 25 else "Needs OCR")]
@@ -287,12 +285,12 @@ class DocumentReader:
         breaks = [False]
         tracked = False
         for child in node:
-            if child.tag == f"{NS_W}del":
+            if child.tag in (f"{NS_W}del", f"{NS_W}moveFrom"):
                 tracked = True
                 continue
-            if child.tag == f"{NS_W}ins":
+            if child.tag in (f"{NS_W}ins", f"{NS_W}moveTo"):
                 tracked = True
-            if child.tag in (f"{NS_W}r", f"{NS_W}ins", f"{NS_W}hyperlink"):
+            if child.tag in (f"{NS_W}r", f"{NS_W}ins", f"{NS_W}moveTo", f"{NS_W}hyperlink"):
                 text, saw, page_break = DocumentReader._run_pieces(child)
                 tracked = tracked or saw
                 if page_break and pieces[-1]:
@@ -323,7 +321,7 @@ class DocumentReader:
                 page_break = True
             if child.tag == f"{NS_W}br" and child.get(f"{NS_W}type") == "page":
                 page_break = True
-            if child.tag == f"{NS_W}del":
+            if child.tag in (f"{NS_W}del", f"{NS_W}moveFrom"):
                 tracked = True
         if node.tag == f"{NS_W}r":
             parts.append(DocumentReader._run_own_text(node))
@@ -334,35 +332,21 @@ class DocumentReader:
         return "".join(parts), tracked, page_break
 
     @staticmethod
-    def _deleted_snippets(root) -> list[str]:
-        snippets = []
-        for node in root.findall(".//w:delText", W_NS):
-            text = (node.text or "").strip()
-            if text:
-                snippets.append(text)
-        return snippets
-
-    @staticmethod
-    def _word_pages(blocks, pdf_pages, deleted) -> list[PageRead]:
+    def _word_pages(blocks, pdf_pages) -> list[PageRead]:
         page_count = max(1, len(pdf_pages))
-        grouped = [[] for _ in range(page_count)]
-        used_breaks = any(block.get("break_before") for block in blocks)
-        if used_breaks:
-            index = 0
-            for block in blocks:
-                if block.get("break_before") and grouped[index] and index + 1 < page_count:
-                    index += 1
-                grouped[index].append(block.get("text") or "")
-        else:
-            grouped = DocumentReader._align_blocks(blocks, pdf_pages)
+        grouped = DocumentReader._align_blocks(blocks, pdf_pages, page_count)
         pages = []
         for number in range(1, page_count + 1):
-            body = "\n".join(part for part in grouped[number - 1] if part)
-            for snippet in deleted:
-                body = body.replace(snippet, "")
-            body = "\n".join(line for line in body.splitlines() if line.strip())
-            kind = "Has text" if DocumentReader._text_len(body) >= DocumentReader.MIN_TEXT else "Needs OCR"
             source = pdf_pages[number - 1] if number - 1 < len(pdf_pages) else None
+            body = "\n".join(part for part in grouped[number - 1] if part)
+            body = "\n".join(line for line in body.splitlines() if line.strip())
+            # An image-only Word page has no accepted XML text. Keep the OCR
+            # text that the PDF copy already produced for that page.
+            if source is not None and source.ocr_applied and DocumentReader._text_len(body) < DocumentReader.MIN_TEXT:
+                body = source.body or body
+            kind = "Has text" if DocumentReader._text_len(body) >= DocumentReader.MIN_TEXT else "Needs OCR"
+            if source is not None and source.ocr_applied and DocumentReader._text_len(source.body or "") >= DocumentReader._text_len(body):
+                kind = source.page_kind if DocumentReader._text_len(body) < DocumentReader.MIN_TEXT else kind
             pages.append(PageRead(
                 number, body, kind,
                 cells=None if source is None else source.cells,
@@ -374,29 +358,73 @@ class DocumentReader:
         return pages
 
     @staticmethod
-    def _align_blocks(blocks, pdf_pages) -> list[list[str]]:
-        grouped = [[] for _ in pdf_pages] or [[]]
-        cursor = 0
+    def _align_blocks(blocks, pdf_pages, page_count: int) -> list[list[str]]:
+        """Place accepted Word text on the PDF copy's real pages.
+
+        A paragraph can flow across several PDF pages, so alignment walks
+        accepted words in order and lets each PDF page take the next matching
+        words. Extra words on the PDF page, such as deleted tracked changes,
+        are skipped and never copied into the saved text.
+        """
+        tokens = []
         for block in blocks:
-            text = block.get("text") or ""
-            placed = False
-            needle = " ".join(text.split()).casefold()
-            if needle:
-                for index in range(cursor, len(grouped)):
-                    hay = " ".join((pdf_pages[index].body or "").split()).casefold()
-                    token = needle[:40]
-                    if token and token in hay:
-                        grouped[index].append(text)
-                        cursor = index
-                        placed = True
-                        break
-            if not placed:
-                grouped[min(cursor, len(grouped) - 1)].append(text)
+            tokens.extend(DocumentReader._cased_words(block.get("text") or ""))
+        grouped = [[] for _ in range(page_count)]
+        cursor = 0
+        for index in range(page_count):
+            pdf_words = DocumentReader._words(pdf_pages[index].body) if index < len(pdf_pages) else []
+            taken = []
+            pdf_index = 0
+            while cursor < len(tokens) and pdf_index < len(pdf_words):
+                current = tokens[cursor].casefold()
+                if current == pdf_words[pdf_index]:
+                    taken.append(tokens[cursor])
+                    cursor += 1
+                    pdf_index += 1
+                    continue
+                # The PDF page may still show a deleted word that accepted text skipped.
+                lookahead = pdf_words[pdf_index + 1: pdf_index + 4]
+                if current in lookahead:
+                    pdf_index += 1
+                    continue
+                # Accepted text may contain a word the PDF extractor split differently.
+                next_accepted = [word.casefold() for word in tokens[cursor + 1: cursor + 3]]
+                if pdf_words[pdf_index] in next_accepted:
+                    taken.append(tokens[cursor])
+                    cursor += 1
+                    continue
+                pdf_index += 1
+            if taken:
+                grouped[index].append(" ".join(taken))
+        if cursor < len(tokens):
+            grouped[-1].append(" ".join(tokens[cursor:]))
         return grouped
 
     @staticmethod
+    def _words(text: str) -> list[str]:
+        return [word.casefold() for word in DocumentReader._cased_words(text)]
+
+    @staticmethod
+    def _cased_words(text: str) -> list[str]:
+        import re
+        return re.findall(r"[A-Za-z0-9$%./-]+", text or "")
+
+    @staticmethod
+    def _overlap(needles: list[str], haystack: list[str]) -> float:
+        if not needles:
+            return 0.0
+        available = list(haystack)
+        hits = 0
+        for word in needles:
+            if word in available:
+                available.remove(word)
+                hits += 1
+        return hits / len(needles)
+
+    @staticmethod
     def _xml_has_tracked(root) -> bool:
-        return root.find(".//w:ins", W_NS) is not None or root.find(".//w:del", W_NS) is not None
+        return any(root.find(f".//{tag}", W_NS) is not None
+                   for tag in ("w:ins", "w:del", "w:moveFrom", "w:moveTo"))
 
     @staticmethod
     def _paragraph_text(node) -> tuple[str, bool]:
@@ -408,10 +436,10 @@ class DocumentReader:
             if child.tag == f"{NS_W}ins":
                 tracked = True
         for child in node:
-            if child.tag == f"{NS_W}del":
+            if child.tag in (f"{NS_W}del", f"{NS_W}moveFrom"):
                 tracked = True
                 continue
-            if child.tag == f"{NS_W}ins":
+            if child.tag in (f"{NS_W}ins", f"{NS_W}moveTo"):
                 tracked = True
                 text, saw = DocumentReader._run_text(child)
                 tracked = tracked or saw
@@ -430,7 +458,7 @@ class DocumentReader:
         parts = []
         tracked = False
         for child in node:
-            if child.tag == f"{NS_W}del":
+            if child.tag in (f"{NS_W}del", f"{NS_W}moveFrom"):
                 tracked = True
                 continue
             if child.tag == f"{NS_W}r":
@@ -445,6 +473,8 @@ class DocumentReader:
     def _run_own_text(run) -> str:
         bits = []
         for child in run:
+            if child.tag == f"{NS_W}delText":
+                continue
             if child.tag == f"{NS_W}t" and child.text:
                 bits.append(child.text)
             elif child.tag == f"{NS_W}tab":
@@ -628,16 +658,33 @@ class OcrEngine:
                 if score >= 0:
                     confs.append(score)
         confidence = (sum(confs) / len(confs)) if confs else 0.0
-        handwritten = OcrEngine._mostly_handwritten(words, confs)
+        handwritten = OcrEngine._mostly_handwritten(upright, words, confs)
         raw = " ".join(token for token, _score in words)
-        reliable = []
-        for token, score in words:
-            if handwritten and (score < 85 or len(token) < 4 or not OcrEngine._plain_word(token)):
-                continue
-            reliable.append(token)
-        body = " ".join(reliable if handwritten else [token for token, _score in words])
+        if handwritten:
+            kept = [token for token, score in words if not OcrEngine._clearly_handwritten(token, score)]
+            # Hold back only clearly handwritten words. Printed words and amounts stay.
+            body = " ".join(kept) if kept else raw
+        else:
+            # A degraded printed scan stays readable and is only flagged.
+            body = raw
         low_quality = handwritten or (confidence < 70)
         return body, confidence, rotation, low_quality, DocumentReader._text_len(raw)
+
+    @staticmethod
+    def _neutral_token(token: str) -> bool:
+        import re
+        text = token.strip()
+        if not text:
+            return True
+        if re.fullmatch(r"[\W_]+", text):
+            return True
+        if re.fullmatch(r"[$€£]?\d[\d,]*(\.\d+)?%?", text):
+            return True
+        if re.fullmatch(r"\d{1,4}([/-]\d{1,2}){1,2}", text):
+            return True
+        if re.fullmatch(r"\d+(\.\d+)?%", text):
+            return True
+        return False
 
     @staticmethod
     def _plain_word(token: str) -> bool:
@@ -645,13 +692,55 @@ class OcrEngine:
         return letters >= 2 and letters >= len(token) * 0.6
 
     @staticmethod
-    def _mostly_handwritten(words, confs) -> bool:
-        if not words:
+    def _clearly_handwritten(token: str, score: float) -> bool:
+        if OcrEngine._neutral_token(token):
             return False
-        weak = sum(1 for token, score in words if score < 75 or not OcrEngine._plain_word(token))
-        median = sorted(confs)[len(confs) // 2] if confs else 0
-        share = weak / len(words)
-        return share >= 0.45 or median < 70 or (weak >= 4 and share >= 0.25)
+        if score >= 80 and OcrEngine._plain_word(token):
+            return False
+        return score < 75 or not OcrEngine._plain_word(token)
+
+    @staticmethod
+    def _mostly_handwritten(image, words, confs) -> bool:
+        content = [(token, score) for token, score in words if not OcrEngine._neutral_token(token)]
+        if len(content) < 3:
+            return False
+        weak = sum(1 for token, score in content if score < 75 or not OcrEngine._plain_word(token))
+        content_confs = [score for _token, score in content if score >= 0]
+        median = sorted(content_confs)[len(content_confs) // 2] if content_confs else 0
+        spread = (max(content_confs) - min(content_confs)) if content_confs else 0
+        share = weak / len(content)
+        irregular = OcrEngine._stroke_irregularity(image)
+        handwritten_words = sum(1 for token, score in content if OcrEngine._clearly_handwritten(token, score))
+        if share >= 0.40 or median < 68:
+            return True
+        if handwritten_words >= 2:
+            return True
+        if weak >= 3 and share >= 0.28 and (spread >= 25 or irregular >= 0.42):
+            return True
+        return irregular >= 0.55 and share >= 0.20
+
+    @staticmethod
+    def _stroke_irregularity(image) -> float:
+        """0 for even printed lines, higher when strokes wander like handwriting."""
+        gray = image.convert("L")
+        width, height = gray.size
+        if width < 20 or height < 20:
+            return 0.0
+        pixels = gray.load()
+        row_ink = []
+        step_y = max(1, height // 80)
+        step_x = max(1, width // 120)
+        for y in range(0, height, step_y):
+            ink = 0
+            for x in range(0, width, step_x):
+                if pixels[x, y] < 180:
+                    ink += 1
+            row_ink.append(ink)
+        if not row_ink or max(row_ink) == 0:
+            return 0.0
+        mean = sum(row_ink) / len(row_ink)
+        variance = sum((value - mean) ** 2 for value in row_ink) / len(row_ink)
+        return min(1.0, (variance ** 0.5) / (mean + 1.0) / 2.0)
 
     @staticmethod
     def _upright(image: Image.Image) -> tuple[Image.Image, int]:

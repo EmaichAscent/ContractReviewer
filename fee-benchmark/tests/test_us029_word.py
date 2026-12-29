@@ -101,6 +101,144 @@ def test_two_page_docx_drops_a_deletion_on_page_two(admin_client, app, owner_eng
     assert b"Contains tracked changes" in admin_client.get(f"/files/{file_id}").data
 
 
+def _xml_doc(body: str) -> bytes:
+    return MadeUpDocs.docx_xml(
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+        f"<w:body>{body}</w:body></w:document>"
+    )
+
+
+def test_deleting_the_does_not_cut_either(admin_client, app, owner_engine):
+    blob = _xml_doc(
+        "<w:p><w:r><w:t>Either option stays in the accepted sentence.</w:t></w:r>"
+        "<w:del w:id='1' w:author='Tester' w:date='2026-01-01T00:00:00Z'>"
+        "<w:r><w:delText>the</w:delText></w:r></w:del></w:p>"
+    )
+    file_id = store(admin_client, "either.docx", blob)
+    drain(app)
+    body = " ".join(page["body"] for page in pages(owner_engine, file_id))
+    assert "Either option stays" in body
+    assert "Eir" not in body.replace("Either", "")
+
+
+def test_deleting_one_30_leaves_the_other_amounts(admin_client, app, owner_engine):
+    blob = _xml_doc(
+        "<w:p><w:r><w:t>Fee 30 and later fee 30 stay accepted.</w:t></w:r>"
+        "<w:del w:id='1' w:author='Tester' w:date='2026-01-01T00:00:00Z'>"
+        "<w:r><w:delText>30</w:delText></w:r></w:del>"
+        "<w:r><w:t> Extra accepted 30 remains.</w:t></w:r></w:p>"
+    )
+    file_id = store(admin_client, "thirty.docx", blob)
+    drain(app)
+    body = " ".join(page["body"] for page in pages(owner_engine, file_id))
+    assert body.count("30") >= 2
+
+
+def test_week_replaced_by_weekday_keeps_the_insertion(admin_client, app, owner_engine):
+    blob = _xml_doc(
+        "<w:p><w:r><w:t>Meet next </w:t></w:r>"
+        "<w:del w:id='1' w:author='Tester' w:date='2026-01-01T00:00:00Z'>"
+        "<w:r><w:delText>week</w:delText></w:r></w:del>"
+        "<w:ins w:id='2' w:author='Tester' w:date='2026-01-01T00:00:00Z'>"
+        "<w:r><w:t>weekday</w:t></w:r></w:ins>"
+        "<w:r><w:t> for the made-up board.</w:t></w:r></w:p>"
+    )
+    file_id = store(admin_client, "weekday.docx", blob)
+    drain(app)
+    body = " ".join(page["body"] for page in pages(owner_engine, file_id))
+    assert "weekday" in body
+    assert "week for" not in body
+
+
+def test_deletion_inside_a_table_cell_is_omitted(admin_client, app, owner_engine):
+    blob = _xml_doc(
+        "<w:tbl><w:tr><w:tc><w:p>"
+        "<w:r><w:t>Accepted cell fee</w:t></w:r>"
+        "<w:del w:id='1' w:author='Tester' w:date='2026-01-01T00:00:00Z'>"
+        "<w:r><w:delText> deleted cell words</w:delText></w:r></w:del>"
+        "</w:p></w:tc></w:tr></w:tbl>"
+        "<w:p><w:r><w:t>After the table the accepted sentence continues.</w:t></w:r></w:p>"
+    )
+    file_id = store(admin_client, "cell-del.docx", blob)
+    drain(app)
+    tables = _tables(owner_engine, file_id)
+    joined = " ".join(page["body"] for page in pages(owner_engine, file_id))
+    grid = " ".join(cell for row in tables[0]["grid"] for cell in row) if tables else ""
+    assert "Accepted cell fee" in (joined + " " + grid)
+    assert "deleted cell words" not in joined
+    assert "deleted cell words" not in grid
+
+
+def test_cover_break_then_natural_pages_do_not_pile_up(admin_client, app, owner_engine):
+    paragraphs = [
+        "Cover page unique marker COVER-ONLY for the made-up agreement.",
+        "Natural page unique marker FLOW-ONE with enough letters to read clearly.",
+        "Natural page unique marker FLOW-TWO with enough letters to read clearly.",
+        "Natural page unique marker FLOW-THREE with enough letters to read clearly.",
+        "Natural page unique marker FLOW-FOUR with enough letters to read clearly.",
+    ]
+    # A short cover, then a manual break, then paragraphs long enough to flow.
+    flowing = (
+        "FLOW-START " + ("Made-up flowing sentence for pagination. " * 220) + " FLOW-END"
+    )
+    file_id = store(admin_client, "cover-flow.docx",
+                    MadeUpDocs.docx_flow([paragraphs[0], flowing], breaks_before={1}))
+    drain(app)
+    saved = pages(owner_engine, file_id)
+    assert len(saved) >= 4
+    assert "COVER-ONLY" in saved[0]["body"]
+    assert "FLOW-START" not in saved[0]["body"]
+    later = " ".join(page["body"] for page in saved[1:])
+    assert "FLOW-START" in later and "FLOW-END" in later
+    assert all(page["body"].strip() for page in saved)
+    assert sum(1 for page in saved[1:] if "Made-up flowing sentence" in page["body"]) >= 3
+
+
+def test_mixed_manual_and_natural_breaks_keep_page_text(admin_client, app, owner_engine):
+    paragraphs = [
+        "Manual start unique marker MIX-COVER with enough letters here.",
+        ("MIX-FLOW ") + ("Made-up flowing sentence for pagination. " * 45),
+        "MIX-END unique marker after the flowing pages with enough letters.",
+    ]
+    file_id = store(admin_client, "mixed-flow.docx", MadeUpDocs.docx_flow(paragraphs, breaks_before={1, 2}))
+    drain(app)
+    saved = pages(owner_engine, file_id)
+    assert len(saved) >= 3
+    assert "MIX-COVER" in saved[0]["body"]
+    joined = [" ".join(page["body"].split()) for page in saved]
+    assert any("MIX-FLOW" in body for body in joined)
+    assert any("MIX-END" in body for body in joined)
+    assert all(page["body"].strip() for page in saved)
+
+
+def test_four_page_docx_keeps_each_marker_on_its_own_page(admin_client, app, owner_engine):
+    paragraphs = [
+        f"Four page unique marker PAGE-{number} with enough letters to read."
+        for number in range(1, 5)
+    ]
+    file_id = store(admin_client, "four.docx", MadeUpDocs.docx_flow(paragraphs, breaks_before={1, 2, 3}))
+    drain(app)
+    saved = pages(owner_engine, file_id)
+    assert len(saved) == 4
+    for index, page in enumerate(saved, start=1):
+        assert f"PAGE-{index}" in page["body"]
+        for other in range(1, 5):
+            if other != index:
+                assert f"PAGE-{other}" not in page["body"]
+
+
+def test_image_only_word_page_keeps_its_ocr_text(admin_client, app, owner_engine):
+    file_id = store(admin_client, "word-image.docx", MadeUpDocs.docx_with_image_page())
+    drain(app)
+    saved = pages(owner_engine, file_id)
+    assert len(saved) >= 2
+    image_pages = [page for page in saved if page["ocr_applied"]]
+    assert image_pages
+    assert image_pages[0]["body"].strip()
+    assert "cover text" in saved[0]["body"].casefold()
+
+
 def test_tc_029_7_signed_in_users_can_open_word_text_and_anonymous_gets_401(admin_client, reviewer_client, app):
     file_id = store(admin_client, "open.docx", MadeUpDocs.docx_plain())
     drain(app)

@@ -47,6 +47,7 @@ def test_tc_031_4_low_confidence_page_is_marked_low_quality(admin_client, app, o
     assert saved
     page = saved[0]
     assert page["low_quality"] is True
+    assert page["body"].strip()
     view = admin_client.get(f"/files/{file_id}/pages/1")
     assert b"Low-quality text" in view.data
 
@@ -77,6 +78,36 @@ def test_handwriting_style_page_is_low_quality_and_drops_handwritten_words(admin
     assert "handwritten" not in body
     assert "harbor" not in body
     assert "printed" in body
+
+
+def test_clean_printed_fee_table_keeps_amounts_and_normal_quality(admin_client, app, owner_engine):
+    file_id = store(admin_client, "fee-table.pdf", MadeUpDocs.fee_table_scan_pdf())
+    drain(app)
+    page = pages(owner_engine, file_id)[0]
+    assert page["low_quality"] is False
+    body = page["body"]
+    for amount in ("1,250.00", "75.50", "0.25", "5%", "300.00"):
+        assert amount in body or amount.replace(",", "") in body.replace(",", "")
+
+
+def test_handwriting_fonts_mark_mostly_handwritten_pages_low_quality(admin_client, app, owner_engine):
+    for style in ("italic", "sans-italic", "serif-italic", "mono-italic"):
+        file_id = store(admin_client, f"hand-{style}.pdf", MadeUpDocs.handwriting_font_pdf(style))
+        drain(app)
+        page = pages(owner_engine, file_id)[0]
+        assert page["low_quality"] is True, style
+        body = page["body"].casefold()
+        assert "handwritten" not in body
+        assert "printed" in body
+
+
+def test_printed_page_with_handwritten_signature_is_low_quality(admin_client, app, owner_engine):
+    file_id = store(admin_client, "signed.pdf", MadeUpDocs.handwriting_font_pdf("italic", mixed=True))
+    drain(app)
+    page = pages(owner_engine, file_id)[0]
+    assert page["low_quality"] is True
+    assert "printed" in page["body"].casefold()
+    assert "signature" not in page["body"].casefold()
 
 
 def test_rotation_fallback_turns_a_sideways_page_upright(monkeypatch):

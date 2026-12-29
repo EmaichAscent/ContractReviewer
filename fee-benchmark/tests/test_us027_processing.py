@@ -49,12 +49,16 @@ def test_tc_027_4_password_protected_pdf_fails_with_password_protected(admin_cli
     assert b"Failed: Password protected" in admin_client.get(f"/files/{file_id}").data
 
 
-def test_tc_027_5_failing_step_retries_three_times_two_minutes_apart(admin_client, app, owner_engine, clock):
+def test_tc_027_5_failing_step_retries_three_times_two_minutes_apart(admin_client, app, owner_engine, clock, caplog):
+    import logging
+    caplog.set_level(logging.INFO)
     file_id = store(admin_client, "made-up-corrupt.pdf", MadeUpDocs.corrupt_pdf())
     drain(app)
     row = file_row(owner_engine, file_id)
     assert row["processing_status"] == "Failed"
     assert row["retry_count"] == 1
+    assert f"file {file_id} retry 1/3 scheduled" in caplog.text
+    assert "made-up-corrupt" not in caplog.text
     for expected in (2, 3):
         clock.advance(minutes=2)
         drain(app)

@@ -239,6 +239,102 @@ class MadeUpDocs:
         return MadeUpDocs._images_to_pdf([image])
 
     @staticmethod
+    def docx_xml(document_xml: str) -> bytes:
+        return MadeUpDocs._docx_from_document_xml(document_xml)
+
+    @staticmethod
+    def docx_flow(paragraphs: list[str], breaks_before: set[int] | None = None) -> bytes:
+        from docx import Document
+
+        doc = Document()
+        breaks_before = breaks_before or set()
+        for index, text in enumerate(paragraphs):
+            if index in breaks_before:
+                doc.add_page_break()
+            doc.add_paragraph(text)
+        buf = io.BytesIO()
+        doc.save(buf)
+        return buf.getvalue()
+
+    @staticmethod
+    def docx_with_image_page() -> bytes:
+        from docx import Document
+        from docx.shared import Inches
+
+        doc = Document()
+        doc.add_paragraph("Maple Harbor cover text for the made-up Word file with enough letters.")
+        doc.add_page_break()
+        image = MadeUpDocs._scan_image("Scanned exhibit page inside Word", 0, False, False)
+        tmp = io.BytesIO()
+        image.save(tmp, format="PNG")
+        tmp.seek(0)
+        doc.add_picture(tmp, width=Inches(5.5))
+        buf = io.BytesIO()
+        doc.save(buf)
+        return buf.getvalue()
+
+    @staticmethod
+    def fee_table_scan_pdf() -> bytes:
+        image = Image.new("RGB", (1400, 1800), "white")
+        draw = ImageDraw.Draw(image)
+        try:
+            font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 40)
+        except OSError:
+            font = ImageFont.load_default()
+        lines = [
+            "Maple Harbor printed fee schedule",
+            "Management fee $1,250.00 per month",
+            "Tech fee $75.50 per month",
+            "Scan fee $0.25 per page",
+            "Late fee 5% of the balance",
+            "Statement date 03/15/2024",
+            "Reserve contribution $300.00",
+        ]
+        y = 120
+        for line in lines:
+            draw.text((80, y), line, fill=(0, 0, 0), font=font)
+            y += 80
+        return MadeUpDocs._images_to_pdf([image])
+
+    @staticmethod
+    def handwriting_font_pdf(style: str = "italic", mixed: bool = False) -> bytes:
+        import random
+
+        fonts = {
+            "italic": "/usr/share/fonts/truetype/liberation/LiberationSerif-Italic.ttf",
+            "sans-italic": "/usr/share/fonts/truetype/croscore/Arimo-Italic.ttf",
+            "serif-italic": "/usr/share/fonts/truetype/croscore/Tinos-Italic.ttf",
+            "mono-italic": "/usr/share/fonts/truetype/croscore/Cousine-Italic.ttf",
+        }
+        image = Image.new("RGB", (1200, 1600), "white")
+        draw = ImageDraw.Draw(image)
+        try:
+            print_font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 36)
+            hand_font = ImageFont.truetype(fonts.get(style, fonts["italic"]), 52)
+        except OSError:
+            print_font = ImageFont.load_default()
+            hand_font = print_font
+        draw.text((70, 50), "Printed heading on a made-up association scan page.", fill=(0, 0, 0), font=print_font)
+        draw.text((70, 100), "These printed letters keep the scan above the empty limit.", fill=(0, 0, 0), font=print_font)
+        words = ["handwritten", "maple", "harbor", "signature", "owner", "balance", "ledger", "note"]
+        if mixed:
+            words = ["signature", "owner"]
+            draw.text((70, 180), "Printed board note for the made-up association file.", fill=(0, 0, 0), font=print_font)
+        rnd = random.Random(sum(ord(ch) for ch in style) + (1 if mixed else 0))
+        y = 260 if mixed else 180
+        for word in words:
+            x = 90
+            for char in word:
+                glyph = Image.new("RGBA", (70, 90), (0, 0, 0, 0))
+                glyph_draw = ImageDraw.Draw(glyph)
+                glyph_draw.text((8, 8), char, fill=(25, 25, 25, 255), font=hand_font)
+                glyph = glyph.rotate(rnd.randint(-22, 22), expand=True, resample=Image.BICUBIC)
+                image.paste(glyph, (x, y + rnd.randint(-10, 12)), glyph)
+                x += 26 + rnd.randint(-5, 7)
+            y += 88
+        return MadeUpDocs._images_to_pdf([image])
+
+    @staticmethod
     def docx_plain(text: str = "Maple Harbor made-up agreement text for page matching.") -> bytes:
         from docx import Document
 

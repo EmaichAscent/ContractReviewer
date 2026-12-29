@@ -131,8 +131,12 @@ def test_retired_catalog_rows_are_refused_on_new_and_edited_fees(admin_client, o
         "fee_type_id": str(type_id), "unit_basis_id": str(unit_id)})
     assert edited.status_code == 400
     admin_client.post(f"/admin/fee-groups/{group_id}/retire")
-    refused_group = _create(admin_client, fee_type_id=str(core_type), name_as_written="Made-up core fee")
-    assert refused_group.status_code == 400 and b"retired" in refused_group.data.lower()
+    kept = _create(admin_client, fee_type_id=str(core_type), name_as_written="Made-up core fee")
+    assert kept.status_code == 302
+    with owner_engine.connect() as conn:
+        mapped = conn.execute(text(
+            "SELECT fee_type_id FROM fees WHERE name_as_written='Made-up core fee'")).scalar()
+    assert mapped == core_type
 
 
 def test_non_finite_amount_is_refused_without_a_server_error(admin_client):

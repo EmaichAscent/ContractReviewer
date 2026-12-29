@@ -139,7 +139,9 @@ class FeeBook:
             if found is None:
                 return None, "Choose a fee type"
             unchanged = current is not None and current.get("fee_type_id") == fee_type_id
-            if (found["retired_at"] is not None or found["group_retired"] is not None) and not unchanged:
+            # An active type stays usable when its group is retired. Only the
+            # type's own retired status blocks a new mapping.
+            if found["retired_at"] is not None and not unchanged:
                 return None, MSG_RETIRED_TYPE
         unit_id = FeeBook._optional_id(form.get("unit_basis_id"))
         if form.get("unit_basis_id") and unit_id is None:
