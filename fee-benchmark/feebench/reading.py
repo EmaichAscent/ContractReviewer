@@ -1006,6 +1006,9 @@ class OcrEngine:
             stats = OcrEngine._line_stats(image, items)
             if stats["printed"] or stats["heading"]:
                 printed_lines += 1
+                lefts = [box[0] for _token, _score, box in items]
+                if lefts and min(lefts) > image.size[0] * 0.55:
+                    continue
                 rights = [box[0] + box[2] for _token, score, box in items if score >= 80]
                 if rights:
                     printed_rights.append(max(rights))
@@ -1013,33 +1016,82 @@ class OcrEngine:
             return set()
         column_right = sorted(printed_rights)[len(printed_rights) // 2]
         drop = set()
-        line_stats = {key: OcrEngine._line_stats(image, items) for key, items in lines.items()}
         by_line = {}
         for index, (token, score, line, box) in enumerate(words):
             by_line.setdefault(line, []).append((index, token, score, box))
+        tails = []
+        printed_height = 0
+        heights = []
+        for items in lines.values():
+            stats = OcrEngine._line_stats(image, items)
+            if stats["printed"]:
+                heights.append(stats["height"])
+        if heights:
+            printed_height = sorted(heights)[len(heights) // 2]
         for line, items in by_line.items():
             ordered = sorted(items, key=lambda item: item[3][0])
-            printed_end = None
-            for index, token, score, box in ordered:
-                if OcrEngine._printed_amount(token) or OcrEngine._neutral_token(token):
-                    if printed_end is None or box[0] <= printed_end + 40:
-                        printed_end = box[0] + box[2]
+            previous_end = None
+            tail = []
+            for item in ordered:
+                _index, token, score, box = item
+                # A speck is not the end of the printed line.
+                if score < 60 and box[2] < 16 and box[3] < 16:
                     continue
-                separated = printed_end is not None and box[0] > printed_end + 40
-                right_only = printed_end is None and box[0] >= column_right + 18
-                if not separated and not right_only:
-                    if score >= 80 or OcrEngine._printed_amount(token):
-                        printed_end = box[0] + box[2]
+                if previous_end is not None and box[0] > previous_end + 40:
+                    tail.append(item)
+                elif not tail:
+                    previous_end = box[0] + box[2]
+                else:
+                    tail.append(item)
+            # A short line that starts in the right margin is a note, not a column.
+            margin_line = False
+            if not tail and ordered and min(item[3][0] for item in ordered) > column_right + 40:
+                stats = OcrEngine._line_stats(image, [(token, score, box) for _index, token, score, box in ordered])
+                taller_line = printed_height and stats["height"] >= printed_height * 1.25
+                if taller_line or any(item[2] < 80 for item in ordered):
+                    tail = list(ordered)
+                    margin_line = True
+            if tail:
+                tails.append((tail, margin_line))
+        # A repeated right-hand column of printed amounts or billing words stays.
+        column_hits = {}
+        for tail, _margin_line in tails:
+            if all(OcrEngine._printed_column_token(item[1]) or item[2] >= 80 for item in tail):
+                left = min(item[3][0] for item in tail)
+                column_hits[left // 30] = column_hits.get(left // 30, 0) + 1
+        for tail, margin_line in tails:
+            left = min(item[3][0] for item in tail)
+            printed_column = column_hits.get(left // 30, 0) >= 2
+            weak = any(item[2] < 80 for item in tail)
+            heights = [item[3][3] for item in tail if item[3][3] > 0]
+            taller = bool(printed_height and heights and max(heights) >= printed_height * 1.25)
+            confident_print = all(item[2] >= 90 for item in tail)
+            for index, token, score, _box in tail:
+                if OcrEngine._printed_amount(token):
                     continue
-                # A separated right-hand stroke that is not a printed amount is handwriting.
-                drop.add(index)
+                if OcrEngine._neutral_token(token) and score >= 80:
+                    continue
+                if printed_column and score >= 75 and not (margin_line and taller):
+                    continue
+                # Weak OCR score is handwriting evidence. A taller stroke counts
+                # when it is a margin line, or when the tail is not confident print.
+                if weak or (taller and (margin_line or not confident_print)):
+                    drop.add(index)
         return drop
 
     @staticmethod
     def _printed_amount(token: str) -> bool:
         import re
-        text = (token or "").strip().strip(".,;:")
+        text = (token or "").strip().strip("().,;:")
         return bool(re.fullmatch(r"[$€£]?\d[\d,]*(\.\d+)?%?", text))
+
+    @staticmethod
+    def _printed_column_token(token: str) -> bool:
+        folded = (token or "").strip("().,;:").casefold()
+        return OcrEngine._printed_amount(token) or folded in {
+            "monthly", "annually", "yearly", "hourly", "included", "cost", "at",
+            "per", "page", "letter", "month", "year", "hour", "notice", "each",
+        }
 
     @staticmethod
     def _right_margin_close(image, lines) -> bool:

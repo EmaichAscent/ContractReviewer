@@ -203,10 +203,17 @@ class FeeFinder:
 
     @staticmethod
     def _header(grid) -> tuple[int | None, dict]:
-        for index, row in enumerate(grid[:3]):
+        for index, row in enumerate(grid[:6]):
             values = [("" if cell is None else str(cell)).strip() for cell in row]
             joined = " ".join(values)
+            header_cells = [value for value in values if value]
+            # A title such as "Fee schedule" is one cell. A real header has
+            # separate column words, and the rows below it look like fee data.
+            if len(header_cells) < 2:
+                continue
             if HEADER_FEE.search(joined) and (HEADER_AMOUNT.search(joined) or HEADER_UNIT.search(joined)):
+                if not FeeFinder._rows_look_like_fees(grid, index):
+                    continue
                 columns = {}
                 fee_cols = []
                 for col, value in enumerate(values):
@@ -235,6 +242,15 @@ class FeeFinder:
                     columns["amount"] = FeeFinder._amount_column(grid, index, columns)
                 return index, columns
         return None, {"name": 0, "amount": -1}
+
+    @staticmethod
+    def _rows_look_like_fees(grid, header_index) -> bool:
+        hits = 0
+        for row in grid[header_index + 1:header_index + 5]:
+            joined = " ".join("" if cell is None else str(cell) for cell in row)
+            if re.search(r"\$\s*\d|\d+\.\d+|\b\d+\b|%|included|at cost|no charge", joined, re.IGNORECASE):
+                hits += 1
+        return hits >= 1
 
     @staticmethod
     def _amount_column(grid, header_index, columns) -> int:
@@ -295,30 +311,39 @@ class FeeFinder:
             grids.append((sheet["grid"], None, sheet["sheet_name"]))
         seen = set()
         pending = None
+
+        def flush():
+            nonlocal pending
+            if pending is None or len(pending[0]) < 2:
+                pending = None
+                return
+            heading = pending[3] or FeeFinder._heading_on_page(pages, pending[1]) or "Tiered fee"
+            fee = FeeFinder._tier_fee(heading, _renumber(pending[0]), pending[4], "")
+            if pending[2]:
+                fee.source_sheet = pending[2]
+            found.append(fee)
+            pending = None
+
         for grid, page, sheet in grids:
             cleaned = [["" if cell is None else str(cell) for cell in row] for row in grid]
             key = FeeFinder._grid_key(cleaned)
             if key in seen:
                 continue
             seen.add(key)
-            item = FeeFinder._tier_fee_from_grid(cleaned, page, sheet, pages)
-            if item is None:
-                partial = FeeFinder._tier_rows_from_grid(cleaned)
-                if partial and pending is None:
-                    pending = (partial, page, sheet, FeeFinder._tier_heading_from_grid(cleaned))
-                elif partial and pending is not None:
-                    tiers = pending[0] + partial
-                    pages_used = [number for number in (pending[1], page) if number]
-                    found.append(FeeFinder._tier_fee(
-                        pending[3] or "Tiered fee", _renumber(tiers), pages_used, ""))
-                    pending = None
+            partial = FeeFinder._tier_rows_from_grid(cleaned)
+            if not partial:
+                flush()
                 continue
-            if pending is not None:
-                found.append(FeeFinder._tier_fee(pending[3] or item.name_as_written, pending[0], [pending[1]] if pending[1] else [], ""))
-                pending = None
-            found.append(item)
-        if pending is not None and len(pending[0]) >= 2:
-            found.append(FeeFinder._tier_fee(pending[3] or "Tiered fee", pending[0], [pending[1]] if pending[1] else [], ""))
+            heading = FeeFinder._tier_heading_from_grid(cleaned) or FeeFinder._heading_on_page(pages, page)
+            if pending is None:
+                pending = [partial, page, sheet, heading, [page] if page else []]
+            else:
+                pending[0].extend(partial)
+                if page and page not in pending[4]:
+                    pending[4].append(page)
+                if not pending[3]:
+                    pending[3] = heading
+        flush()
         return found
 
     @staticmethod
@@ -365,8 +390,8 @@ class FeeFinder:
         if heading in ("", "Tiered fee"):
             heading = FeeFinder._heading_on_page(pages or [], page) or heading
         fee = FeeFinder._tier_fee(heading or "Tiered fee", tiers, [page] if page else [], condition)
-        if fee.unit_basis is None:
-            fee.unit_basis = "Percent of project cost"
+        if fee.unit_basis is None and FeeFinder._tier_unit(heading, condition):
+            fee.unit_basis = FeeFinder._tier_unit(heading, condition)
         if sheet:
             fee.source_sheet = sheet
         return fee
@@ -430,7 +455,8 @@ class FeeFinder:
         found = []
         taken = {
             (NameNorm.alias_key(item.name_as_written),
-             None if item.amount is None else str(item.amount))
+             None if item.amount is None else str(item.amount),
+             item.source_page)
             for item in existing
         }
         row_re = re.compile(
@@ -450,8 +476,7 @@ class FeeFinder:
                         group = line
                     continue
                 match = row_re.match(line)
-                sentence_like = bool(re.search(
-                    r"\b(is|are|will be|shall be|will pay|shall pay|billed|charged)\b", line, re.IGNORECASE))
+                sentence_like = FeeFinder._prose_line(line)
                 if not match or sentence_like:
                     # A later group heading stays inside the table. Prose ends it.
                     if FeeFinder._group_heading(line):
@@ -461,7 +486,8 @@ class FeeFinder:
                     continue
                 name = match.group(1).strip()
                 parsed = AmountRules.parse(f"{match.group(2)} {match.group(3)}")
-                exact = (NameNorm.alias_key(name), None if parsed["amount"] is None else str(parsed["amount"]))
+                exact = (NameNorm.alias_key(name), None if parsed["amount"] is None else str(parsed["amount"]),
+                         page["page_number"])
                 if exact in taken:
                     continue
                 notes = group if group and "fee" not in group.casefold() else ""
@@ -482,9 +508,17 @@ class FeeFinder:
         return found
 
     @staticmethod
+    def _prose_line(line: str) -> bool:
+        words = (line or "").split()
+        if len(words) < 6:
+            return False
+        return bool(re.search(
+            r"\b(the|a|an|shall|must|will|may|is|are|was|were)\b", line or "", re.IGNORECASE))
+
+    @staticmethod
     def _looks_like_title(text: str) -> bool:
         folded = (text or "").casefold()
-        return any(word in folded for word in ("agreement", "schedule", "made-up", "association sample"))
+        return any(word in folded for word in ("agreement", "schedule", "exhibit"))
 
     @staticmethod
     def _sentence_chunks(body: str) -> list[str]:
@@ -496,12 +530,16 @@ class FeeFinder:
             if not current:
                 current = line
                 continue
+            next_is_fee = bool(AmountRules.DOLLAR.search(line) or AmountRules.PERCENT.search(line)
+                               or re.search(r"\b(at cost|included|no charge)\b", line, re.IGNORECASE))
+            continuation = bool(re.match(r"^(per|plus|of|and|under|for)\b", line, re.IGNORECASE))
             continues = (
                 not re.search(r"[.!?]$", current)
-                and not AmountRules.DOLLAR.search(current)
+                and not next_is_fee
+                and (continuation or not AmountRules.DOLLAR.search(current))
                 and not re.match(r"^([-*•]|\d+[.)])\s+", line)
             )
-            if continues and not AmountRules.DOLLAR.search(current):
+            if continues:
                 current = current + " " + line
             else:
                 chunks.append(current)
@@ -518,7 +556,9 @@ class FeeFinder:
         folded = text.casefold()
         if re.search(r"\b(fee|fees)\b.+\b(amount|unit|basis)\b", folded):
             return False
-        if folded in ("fee amount unit", "fee amount", "service fee unit"):
+        if folded in ("fee amount unit", "fee amount", "service fee unit", "service unit fee"):
+            return False
+        if re.fullmatch(r"(service|unit|fee|amount|basis|description)(\s+(service|unit|fee|amount|basis|description))*", folded):
             return False
         return True
 
@@ -637,7 +677,8 @@ class FeeFinder:
             return found
         if "loan" in text.casefold():
             return "Percent of loan amount"
-        if "%" in text or "percent" in text.casefold() or "project" in text.casefold() or "rate" in text.casefold():
+        folded = text.casefold()
+        if "project" in folded and ("%" in text or "percent" in folded or "rate" in folded or "coordination" in folded):
             return "Percent of project cost"
         return None
 
@@ -882,7 +923,10 @@ class FeeExtractor:
         if isinstance(snap, str):
             snap = json.loads(snap)
         name = snap.get("name_as_written") or row.get("name_as_written")
-        amount = snap.get("amount") if snap.get("amount") not in (None, "") else row.get("amount")
+        if "amount" in snap:
+            amount = snap.get("amount")
+        else:
+            amount = row.get("amount")
         page = snap.get("source_page") if "source_page" in snap else row.get("source_page")
         cells = snap.get("source_cell_range") if "source_cell_range" in snap else row.get("source_cell_range")
         if amount is not None:

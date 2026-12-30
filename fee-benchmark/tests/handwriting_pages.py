@@ -190,6 +190,48 @@ class HandwritingPages:
         return _pdf(im)
 
     @staticmethod
+    def uneven(seed: int) -> bytes:
+        from PIL import ImageFilter
+        settings = {0: (0.5, 0.4), 1: (0.6, 0.42), 2: (0.45, 0.38)}
+        blur, scale = settings[seed]
+        random.seed(seed if seed < 2 else 2)
+        im, _draw = _page(LINES * 2)
+        for index in (3, 8, 12):
+            box = (100, 140 + index * 60, 1200, 200 + index * 60)
+            crop = im.crop(box)
+            small = crop.resize((int(crop.size[0] * scale), int(crop.size[1] * scale)))
+            small = small.filter(ImageFilter.GaussianBlur(blur))
+            pixels = small.load()
+            for _ in range(int(small.size[0] * small.size[1] * 0.04)):
+                pixels[random.randrange(small.size[0]), random.randrange(small.size[1])] = random.choice((0, 90, 160, 255))
+            im.paste(small.resize(crop.size), box)
+        return _pdf(im)
+
+    @staticmethod
+    def contract_scan() -> bytes:
+        lines = [
+            "1. Term. This Agreement begins on January 1 and runs for",
+            "one (1) year, unless ended under Section 8(b) or 9(a).",
+            "2. Compensation. The Association shall pay the Manager",
+            "a monthly fee of $1,250.00/month plus 5% of costs.",
+            "3. Notices. Send notices to office@example.com or by mail",
+            "to the address listed in Exhibit A, Suite 200-B.",
+            "4. Either party may end this Agreement on written notice.",
+        ]
+        im, _draw = _page(lines * 2)
+        return _pdf(im)
+
+    @staticmethod
+    def blurred_scan() -> bytes:
+        from PIL import ImageFilter
+        im, _draw = _page(LINES * 2)
+        return _pdf(im.filter(ImageFilter.GaussianBlur(1.8)))
+
+    @staticmethod
+    def clean_side() -> bytes:
+        return MadeUpDocs.clean_margin_print_pdf("footer-number")
+
+    @staticmethod
     def logo() -> bytes:
         im, draw, _edge = _long(150)
         draw.ellipse((60, 50, 170, 160), outline=0, width=8)

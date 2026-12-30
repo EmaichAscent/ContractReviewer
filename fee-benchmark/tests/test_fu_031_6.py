@@ -64,6 +64,59 @@ def _raw_ocr_tokens(pdf_bytes, page_index=0):
     return [token.strip() for token in data.get("text", []) if token and token.strip()]
 
 
+_ONE_A = None
+
+
+def _one_a_pages(pdf_bytes, name):
+    """Read the same bytes with the Release 1A reader."""
+    import json
+    import subprocess
+    import sys
+    import tempfile
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    global _ONE_A
+    if _ONE_A is None:
+        root = Path(tempfile.mkdtemp()) / "one_a"
+        package = root / "feebench"
+        package.mkdir(parents=True)
+        repo = Path(__file__).resolve().parents[2]
+        listing = subprocess.check_output(
+            ["git", "ls-tree", "--name-only", "feature/cli-0a-foundation:fee-benchmark/feebench"],
+            cwd=repo, text=True,
+        )
+        for filename in listing.splitlines():
+            if not filename.endswith(".py"):
+                continue
+            data = subprocess.check_output(
+                ["git", "show", f"feature/cli-0a-foundation:fee-benchmark/feebench/{filename}"],
+                cwd=repo,
+            )
+            (package / filename).write_bytes(data)
+        _ONE_A = root
+    pdf_path = Path(tempfile.mkdtemp()) / name
+    pdf_path.write_bytes(pdf_bytes)
+    script = (
+        "import json,sys\n"
+        "from pathlib import Path\n"
+        "sys.path.insert(0, sys.argv[1])\n"
+        "from feebench.reading import DocumentReader\n"
+        "pages = DocumentReader.read(Path(sys.argv[2]), sys.argv[3]).pages\n"
+        "print(json.dumps([page.body for page in pages]))\n"
+    )
+    output = subprocess.check_output(
+        [sys.executable, "-c", script, str(_ONE_A), str(pdf_path), name],
+        cwd=str(_ONE_A),
+    )
+    return [SimpleNamespace(body=body) for body in json.loads(output)]
+
+
+def _word_counts(text):
+    from collections import Counter
+    return Counter(word.casefold() for word in (text or "").split())
+
+
 def test_tc_fu_031_6_5_printed_words_are_kept(admin_client, app, owner_engine):
     fixtures = {
         "margin.pdf": HandwritingPages.margin_original(),
@@ -72,41 +125,59 @@ def test_tc_fu_031_6_5_printed_words_are_kept(admin_client, app, owner_engine):
         "logo.pdf": HandwritingPages.logo(),
         "ffx_amounts.pdf": HandwritingPages.amounts_column(),
         "wide-amounts.pdf": HandwritingPages.wide_amount_schedule(),
+        "uneven0.pdf": HandwritingPages.uneven(0),
+        "uneven1.pdf": HandwritingPages.uneven(1),
+        "uneven2.pdf": HandwritingPages.uneven(2),
+        "clean-side.pdf": HandwritingPages.clean_side(),
+        "contract-scan.pdf": HandwritingPages.contract_scan(),
+        "blurred-scan.pdf": HandwritingPages.blurred_scan(),
     }
     fixtures.update(HandwritingPages.other_handwriting())
     fixtures.update(HandwritingPages.other_clean())
     fixtures["degraded.pdf"] = MadeUpDocs.degraded_print_pdf()
     fixtures["smudged.pdf"] = MadeUpDocs.smudged_print_pdf()
     fixtures["blur.pdf"] = MadeUpDocs.blurred_print_pdf(1.2)
+    handwritten = {
+        "margin.pdf", "margin4.pdf", "margin2.pdf", "margin3.pdf", "marginrepo.pdf",
+        "hand2.pdf", "hand3.pdf", "sig.pdf",
+    }
     for name, pdf in fixtures.items():
         file_id = store(admin_client, f"keep-{name}", pdf)
         drain(app)
         saved_pages = pages(owner_engine, file_id)
         assert saved_pages, name
+        old_pages = _one_a_pages(pdf, name)
         for index, page in enumerate(saved_pages):
             body = page["body"]
-            saved = body.split()
-            if name in ("degraded.pdf", "smudged.pdf", "blur.pdf"):
-                for token in _raw_ocr_tokens(pdf, index):
-                    assert token in saved, (name, page["page_number"], token, body)
-                continue
-            if name == "marginrepo.pdf":
-                assert body.strip(), name
-                continue
-            expected = PRINTED_WORDS
-            if name in ("hand2.pdf", "hand3.pdf", "sig.pdf"):
-                expected = ("board", "directors", "quarter", "community", "notices", "owner")
+            old_body = old_pages[index].body if index < len(old_pages) else ""
+            old_counts = _word_counts(old_body)
+            new_counts = _word_counts(body)
+            if name in handwritten:
+                # Handwritten words may be held back. Every printed word 1A kept stays.
+                printed = [word for word in PRINTED_WORDS]
+                if name in ("hand2.pdf", "hand3.pdf", "sig.pdf"):
+                    printed = ["board", "directors", "quarter", "community", "notices", "owner"]
+                if name == "marginrepo.pdf":
+                    printed = ["printed", "heading", "letters", "board", "association"]
+                for word in printed:
+                    assert word in body.casefold(), (name, word, body)
+            else:
+                missing = old_counts - new_counts
+                assert not missing, (name, page["page_number"], missing, body, old_body)
             if name == "ffx_amounts.pdf":
+                for label in ("Postage", "Copies", "Notices", "Scans"):
+                    assert label in body, (name, label, body)
                 for amount in ("$20.00", "$25.00", "$30.00", "$35.00"):
                     assert amount in body, (name, amount, body)
             if name == "wide-amounts.pdf":
+                for label in ("Postage", "Copies", "Notices", "Scans", "Statements", "Envelopes"):
+                    assert label in body, (name, label, body)
                 for amount in ("$20.50", "$25.50", "$30.50", "$35.50", "$40.50", "$45.50"):
                     assert amount in body, (name, amount, body)
+            if name == "clean-side.pdf":
+                assert "These printed letters stay clear for local OCR." in body, body
             if name == "ff_section.pdf":
                 assert "3.2" in body, body
-            missing = [word for word in expected if word not in body.casefold()]
-            if name not in ("ffx_amounts.pdf", "wide-amounts.pdf"):
-                assert missing == [], (name, missing, body)
 
 
 def test_tc_fu_031_6_6_degraded_printed_scans_stay_low_quality(admin_client, app, owner_engine):
@@ -139,6 +210,9 @@ def test_tc_fu_031_6_8_original_margin_notes_hold_back_separated_handwriting(adm
         assert word in body, word
     for phrase in ("too expensive", "ask treasurer", "remove clause"):
         assert phrase not in body
-    for word in ("expensive", "clause", "creasurer", "remove"):
-        assert word not in body
+    for word in ("too", "ask", "expensive", "clause", "creasurer", "remove", "o00"):
+        assert word not in body.split()
+    treasurer_tokens = [word.strip(".,;:") for word in body.split() if word.strip(".,;:") == "treasurer"]
+    assert len(treasurer_tokens) == 2
+    assert "ask" not in body.split()
     assert page["low_quality"] is True

@@ -66,6 +66,19 @@ class ClassificationSuggest:
             if re.search(rf"\b{re.escape(word)}\b", folded_page):
                 label = Classification.label(slug)
                 return slug, f"Suggested: {label}. First page contains '{word}'"
+        # Content cues describe the document kind. They do not use a file name.
+        content_cues = (
+            ("template", r"\b(blank|left empty|spaces left|to complete)\b"),
+            ("sample", r"\b(showing how|layout|example notice)\b"),
+            ("scorecard", r"\b(quarterly marks|review marks|score)\b"),
+            ("draft", r"\b(unfinished|not yet signed|waiting for|marked edits)\b"),
+            ("proposal", r"\b(offer of|proposed services|coverage for)\b"),
+            ("form", r"\b(request details|owner details|architectural request)\b"),
+        )
+        for slug, pattern in content_cues:
+            if re.search(pattern, folded_page):
+                label = Classification.label(slug)
+                return slug, f"Suggested: {label}. First page describes a {label.lower()}"
         return None, "No suggestion"
 
     @staticmethod

@@ -183,7 +183,10 @@ def test_will_pay_sentence_is_not_a_high_table_fee(admin_client, app, owner_engi
         "Copies $0.15 per page",
         "The Association will pay $500 per month for landscaping.",
     ]))
-    table = [row for row in fees_for(owner_engine, file_id) if "will pay" in (row["source_text"] or "").casefold()]
+    found = fees_for(owner_engine, file_id)
+    table = [row for row in found if "will pay" in (row["source_text"] or "").casefold()
+             or (row["amount"] is not None and float(row["amount"]) == 500)]
+    assert table
     assert all(row["confidence_label"] != "High" for row in table)
 
 

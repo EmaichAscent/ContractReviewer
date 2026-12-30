@@ -77,7 +77,7 @@ def test_tc_034_5_five_sentence_fixtures_find_at_least_70_percent(admin_client, 
             name = line.split(" are ")[0].split(" is ")[0].split(" at ")[0]
             name = name.replace("The ", "").replace("A ", "").strip()
             if any(
-                name.casefold().split()[0] in ((row["name_as_written"] or "") + " " + (row["source_text"] or "")).casefold()
+                name.casefold() in (row["name_as_written"] or "").casefold()
                 and (
                     (amount is not None and row["amount"] is not None and float(row["amount"]) == amount)
                     or (amount is None and row["amount_kind"] == "At cost")

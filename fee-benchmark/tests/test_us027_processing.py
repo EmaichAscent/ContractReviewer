@@ -100,23 +100,24 @@ def test_tc_027_7_reextraction_replaces_only_unedited_proposed_fees(admin_client
 
     file_id = extract_agreement(admin_client, app, "made-up-reextract.pdf", MadeUpFees.pdf_table())
     current = fees_for(owner_engine, file_id)
-    assert current
+    assert len(current) >= 3
     proposed_id = current[0]["id"]
-    with owner_engine.begin() as conn:
+    approved = current[1]["id"]
+    rejected = current[2]["id"]
+    with owner_engine.connect() as conn:
         type_id = conn.execute(text("SELECT id FROM fee_types WHERE name='Management fee'")).scalar()
         unit_id = conn.execute(text("SELECT id FROM unit_bases WHERE name='Per month'")).scalar()
-        approved = conn.execute(text("""INSERT INTO fees
-            (name_as_written, fee_type_id, amount_kind, amount, amount_text, unit_basis_id, source_file_id,
-             source_text, as_read_snapshot, state, origin, staff_edited)
-            VALUES ('Made-up approved fee', :t, 'Dollar amount', 11, '', :u, :f, 'approved',
-                    '{"state":"Proposed"}'::jsonb, 'Approved', 'extracted', false) RETURNING id"""),
-            {"t": type_id, "u": unit_id, "f": file_id}).scalar()
-        rejected = conn.execute(text("""INSERT INTO fees
-            (name_as_written, amount_kind, amount, amount_text, source_file_id, source_text,
-             as_read_snapshot, state, origin, staff_edited)
-            VALUES ('Made-up rejected fee', 'Dollar amount', 12, '', :f, 'rejected',
-                    '{"state":"Proposed"}'::jsonb, 'Rejected', 'extracted', false) RETURNING id"""),
-            {"f": file_id}).scalar()
+    admin_client.post(f"/fees/{approved}", data={
+        "name_as_written": current[1]["name_as_written"], "amount_kind": "Dollar amount",
+        "amount": str(current[1]["amount"]), "unit_basis_id": str(current[1]["unit_basis_id"] or unit_id),
+        "fee_type_id": str(current[1]["fee_type_id"] or type_id),
+        "source_file_id": str(file_id), "source_page": str(current[1]["source_page"] or ""),
+    })
+    approved_response = admin_client.post(f"/fees/{approved}/state", data={"state": "Approved"})
+    assert approved_response.status_code in (200, 302), approved_response.data[:300]
+    rejected_response = admin_client.post(f"/fees/{rejected}/state", data={"state": "Rejected"})
+    assert rejected_response.status_code in (200, 302), rejected_response.data[:300]
+    with owner_engine.begin() as conn:
         edited = conn.execute(text("""INSERT INTO fees
             (name_as_written, amount_kind, amount, amount_text, source_file_id, source_text,
              as_read_snapshot, state, origin, staff_edited)
@@ -165,6 +166,24 @@ def test_tc_027_7_reextraction_replaces_only_unedited_proposed_fees(admin_client
     assert len(after_fees) == before_count
     edited_row = [row for row in after_fees if row["id"] == target["id"]][0]
     assert float(edited_row["amount"]) == 99.00
+
+    tier_file = extract_agreement(admin_client, app, "made-up-tier-edit.pdf", MadeUpFees.pdf_tiers([
+        "$1,000 to $2,000: 10%",
+        "$2,000 and over: 8%",
+    ]))
+    tier_fee = [row for row in fees_for(owner_engine, tier_file) if row["amount"] is None][0]
+    changed = admin_client.post(f"/fees/{tier_fee['id']}", data={
+        "name_as_written": tier_fee["name_as_written"], "amount_kind": "Dollar amount",
+        "amount": "40.00", "unit_basis_id": str(tier_fee["unit_basis_id"] or ""),
+        "fee_type_id": str(tier_fee["fee_type_id"] or ""),
+        "source_file_id": str(tier_file), "source_page": str(tier_fee["source_page"] or ""),
+    })
+    assert changed.status_code in (200, 302), changed.data[:300]
+    before_tier = len(fees_for(owner_engine, tier_file))
+    with app.app_context():
+        with app.extensions["feebench_engine"].begin() as conn:
+            Processing.extract_file(conn, tier_file)
+    assert len(fees_for(owner_engine, tier_file)) == before_tier
 
 
 def test_tc_027_8_step_over_ten_minutes_fails_timed_out(admin_client, app, owner_engine, clock):

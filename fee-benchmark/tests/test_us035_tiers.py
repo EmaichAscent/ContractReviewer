@@ -37,6 +37,38 @@ def test_tc_035_2_tiers_across_pages_stay_on_one_fee(admin_client, app, owner_en
     assert len(fee["tiers"]) == 3
     pages = fee["source_pages"] or ""
     assert "8" in pages and "9" in pages
+    assert "coordination" in fee["name_as_written"].casefold()
+    assert fee["unit_basis_id"] is not None
+
+
+def test_continued_tier_table_split_two_and_two(admin_client, app, owner_engine):
+    file_id = extract_agreement(admin_client, app, "tiers-2-2.pdf", MadeUpFees.pdf_tier_table_split(2))
+    tiered = [row for row in fees_for(owner_engine, file_id) if row["amount_kind"] == "Percentage" or row.get("tier_label")]
+    fee = _tier_fee(owner_engine, file_id)
+    assert fee is not None
+    assert len(fee["tiers"]) == 4
+    assert "coordination" in fee["name_as_written"].casefold()
+    assert len([row for row in fees_for(owner_engine, file_id) if _tier_fee(owner_engine, file_id)]) >= 1
+    assert len(fees_for(owner_engine, file_id)) == 1
+
+
+def test_continued_tier_table_split_two_and_one(admin_client, app, owner_engine):
+    file_id = extract_agreement(admin_client, app, "tiers-2-1.pdf", MadeUpFees.pdf_tier_table_split(3))
+    fee = _tier_fee(owner_engine, file_id)
+    assert fee is not None
+    assert len(fee["tiers"]) == 4
+    assert len(fees_for(owner_engine, file_id)) == 1
+
+
+def test_late_collection_tier_does_not_assume_project_percent(admin_client, app, owner_engine):
+    file_id = extract_agreement(admin_client, app, "late-tiers.pdf", MadeUpFees.pdf_tiers([
+        "$1,000 to $2,000: 10%",
+        "$2,000 and over: 8%",
+    ], heading="Late collection charge"))
+    fee = _tier_fee(owner_engine, file_id)
+    assert fee is not None
+    assert "late collection" in fee["name_as_written"].casefold()
+    assert fee["unit_basis_id"] is None
 
 
 def test_tc_035_3_overlapping_tiers_are_labeled_and_approval_is_refused(admin_client, app, owner_engine):

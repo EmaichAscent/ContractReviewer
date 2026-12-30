@@ -230,7 +230,7 @@ class MadeUpFees:
         return buf.getvalue()
 
     @staticmethod
-    def pdf_tiers(lines: list[str], pages_before: int = 0) -> bytes:
+    def pdf_tiers(lines: list[str], pages_before: int = 0, heading: str = "Capital project coordination fee") -> bytes:
         buf = io.BytesIO()
         pdf = canvas.Canvas(buf, pagesize=letter)
         for number in range(pages_before):
@@ -240,11 +240,33 @@ class MadeUpFees:
             pdf.showPage()
         pdf.setFont("Times-Roman", 12)
         y = 740
-        pdf.drawString(72, y, "Capital project coordination fee")
+        pdf.drawString(72, y, heading)
         y -= 24
         for line in lines:
             pdf.drawString(72, y, line)
             y -= 20
+        pdf.save()
+        return buf.getvalue()
+
+    @staticmethod
+    def pdf_tier_table_split(first_rows: int) -> bytes:
+        """A drawn tier table continued on the next page."""
+        buf = io.BytesIO()
+        pdf = canvas.Canvas(buf, pagesize=letter)
+        pdf.setFont("Times-Roman", 12)
+        pdf.drawString(72, 740, "Capital project coordination fee")
+        rows = [
+            ("$1,000 to $2,000", "10%"),
+            ("$2,000 to $5,000", "8%"),
+            ("$5,000 to $8,000", "6%"),
+            ("$8,000 and over", "5%"),
+        ]
+        grid_a = [("Range", "Rate")] + rows[:first_rows]
+        grid_b = rows[first_rows:]
+        MadeUpFees._draw_table(pdf, 72, 700, grid_a)
+        pdf.showPage()
+        pdf.setFont("Times-Roman", 12)
+        MadeUpFees._draw_table(pdf, 72, 700, grid_b)
         pdf.save()
         return buf.getvalue()
 
