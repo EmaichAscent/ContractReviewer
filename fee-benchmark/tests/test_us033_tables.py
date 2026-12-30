@@ -35,20 +35,26 @@ def test_tc_033_3_xlsx_row_shows_sheet_and_cell_range(admin_client, app, owner_e
 
 
 def test_tc_033_4_group_heading_is_kept_as_a_note(admin_client, app, owner_engine):
-    file_id = extract_agreement(admin_client, app, "grouped.pdf", MadeUpFees.pdf_group_headings())
+    file_id = extract_agreement(admin_client, app, "grouped.pdf", MadeUpFees.pdf_two_group_headings())
     found = fees_for(owner_engine, file_id)
-    assert found
-    assert any("Office services" in (row["notes"] or "") or "Office services" in (row["source_text"] or "")
-               for row in found)
+    office = [row for row in found if "Certified mailings" in row["name_as_written"] or "Scans" in row["name_as_written"]]
+    extra = [row for row in found if "Meeting minutes" in row["name_as_written"] or "After-hours" in row["name_as_written"]]
+    assert office and extra
+    assert all("Office services" in (row["notes"] or "") for row in office)
+    assert all("Additional services" in (row["notes"] or "") for row in extra)
 
 
 def test_tc_033_5_unit_and_amount_columns_are_combined(admin_client, app, owner_engine):
     file_id = extract_agreement(admin_client, app, "columns.pdf", MadeUpFees.pdf_unit_amount_columns())
     found = fees_for(owner_engine, file_id)
-    match = [row for row in found if "Certified mailings" in row["name_as_written"] or "12.50" in (row["source_text"] or "")]
+    match = [row for row in found if "Certified mailings" in row["name_as_written"]]
     assert match
-    assert match[0]["amount"] is not None
-    assert match[0]["unit_basis_id"] is not None
+    assert float(match[0]["amount"]) == 12.50
+    with owner_engine.connect() as conn:
+        unit = conn.execute(text("SELECT name FROM unit_bases WHERE id=:id"),
+                            {"id": match[0]["unit_basis_id"]}).scalar()
+    assert unit == "Per letter"
+    assert match[0]["confidence_label"] in ("High", "Medium")
 
 
 def test_tc_033_6_second_extraction_does_not_duplicate_fees(admin_client, app, owner_engine):
@@ -141,6 +147,36 @@ def test_tc_033_11_logs_and_audit_contain_no_fee_text(admin_client, app, owner_e
     assert marker_name not in dump
     assert "19.99" not in dump
     assert fees_for(owner_engine, file_id)
+
+
+def test_tc_033_1_word_table_on_page_two_keeps_page_two(admin_client, app, owner_engine):
+    file_id = extract_agreement(admin_client, app, "word-page-two.docx", MadeUpFees.docx_table_page_two())
+    found = [row for row in fees_for(owner_engine, file_id) if "Certified mailings" in row["name_as_written"]]
+    assert found
+    assert found[0]["source_page"] == 2
+    with owner_engine.connect() as conn:
+        pages = [r[0] for r in conn.execute(text(
+            "SELECT page_number FROM file_tables WHERE file_id=:id"), {"id": file_id})]
+    assert 2 in pages
+
+
+def test_service_fee_unit_header_uses_fee_as_amount(admin_client, app, owner_engine):
+    file_id = extract_agreement(admin_client, app, "service-fee-unit.pdf", MadeUpFees.pdf_service_fee_unit())
+    match = [row for row in fees_for(owner_engine, file_id) if "Certified mailings" in row["name_as_written"]]
+    assert match
+    assert float(match[0]["amount"]) == 12.50
+    with owner_engine.connect() as conn:
+        unit = conn.execute(text("SELECT name FROM unit_bases WHERE id=:id"),
+                            {"id": match[0]["unit_basis_id"]}).scalar()
+    assert unit == "Per letter"
+
+
+def test_numeric_spreadsheet_amount_without_unit_is_kept(admin_client, app, owner_engine):
+    file_id = extract_agreement(admin_client, app, "numeric.xlsx", MadeUpFees.xlsx_numeric_amount())
+    match = [row for row in fees_for(owner_engine, file_id) if "numeric levy" in row["name_as_written"].casefold()]
+    assert match
+    assert float(match[0]["amount"]) == 1200
+    assert match[0]["needs_unit_basis"] is True
 
 
 def test_tc_033_12_signed_out_fee_address_returns_401(admin_client, app, owner_engine):

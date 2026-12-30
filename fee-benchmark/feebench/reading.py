@@ -721,20 +721,26 @@ class OcrEngine:
                 int(data.get("width", [0] * count)[index]),
                 int(data.get("height", [0] * count)[index]),
             )
-            words.append((token, score, line_key))
+            words.append((token, score, line_key, box))
             lines.setdefault(line_key, []).append((token, score, box))
             if score >= 0:
                 confs.append(score)
         confidence = (sum(confs) / len(confs)) if confs else 0.0
-        raw = " ".join(token for token, _score, _line in words)
+        raw = " ".join(token for token, _score, _line, _box in words)
         drop_lines = OcrEngine._handwritten_lines(upright, lines)
-        margin_drop = OcrEngine._right_margin_tokens(upright, lines)
+        margin_drop = set()
+        if confidence >= 80:
+            margin_drop = OcrEngine._right_margin_tokens(upright, lines, words)
         if drop_lines or margin_drop:
-            kept = [token for token, _score, line in words
-                    if line not in drop_lines and token not in margin_drop]
-            # Keep printed words even if a margin token string also appears in print.
+            kept = []
+            for index, (token, _score, line, _box) in enumerate(words):
+                if line in drop_lines:
+                    continue
+                if index in margin_drop:
+                    continue
+                kept.append(token)
             if not kept:
-                kept = [token for token, _score, line in words if line not in drop_lines]
+                kept = [token for token, _score, line, _box in words if line not in drop_lines]
             body = " ".join(kept)
         else:
             # Low confidence alone never drops words. Degraded printed pages stay intact.
@@ -750,8 +756,15 @@ class OcrEngine:
             or OcrEngine._short_weak_line(lines)
             or OcrEngine._degraded_lines(lines)
         )
-        printed_handwriting = bool(drop_lines) or OcrEngine._margin_note(upright, lines)
-        if (low_quality and not printed_handwriting
+        handwriting_signal = (
+            bool(drop_lines)
+            or OcrEngine._margin_note(upright, lines)
+            or OcrEngine._margin_ink(upright, lines)
+            or OcrEngine._right_margin_close(upright, lines)
+            or OcrEngine._short_weak_line(lines)
+            or OcrEngine._degraded_lines(lines)
+        )
+        if (low_quality and not handwriting_signal and confidence >= 85
                 and OcrEngine._clean_marks_only(upright, lines, confidence)):
             low_quality = False
         return body, confidence, rotation, low_quality, DocumentReader._text_len(raw)
@@ -918,6 +931,16 @@ class OcrEngine:
                 box_h = box[3] - box[1]
                 if box_w < 4 or box_h < 6:
                     continue
+                # Page borders are thin rules outside the text column.
+                if box_h > height * 0.35 and box_w < 18:
+                    continue
+                if box_w > width * 0.35 and box_h < 18:
+                    continue
+                # A compact header-corner mark is a logo, not handwriting.
+                center_y = (box[1] + box[3]) / 2
+                center_x = (box[0] + box[2]) / 2
+                if center_y < height * 0.16 and (center_x < width * 0.22 or center_x > width * 0.78) and box_w < width * 0.22:
+                    continue
                 density = area / max(1, box_w * box_h)
                 if density < 0.08 or density > 0.90:
                     continue
@@ -962,30 +985,34 @@ class OcrEngine:
         return not (right < box[0] or left > box[0] + box[2] or bottom < box[1] or top > box[1] + box[3])
 
     @staticmethod
-    def _right_margin_tokens(image, lines) -> set:
-        """Hold back right-margin handwritten tokens that can be told apart from print."""
-        width, _height = image.size
-        printed_left = []
-        drop = set()
+    def _right_margin_tokens(image, lines, words) -> set:
+        """Hold back a token only when it is clearly separated from printed lines.
+
+        A token on a printed line stays, even if it sits toward the right edge.
+        The return value is indexes into the OCR word list.
+        """
+        printed_rights = []
+        printed_lines = 0
         for items in lines.values():
             stats = OcrEngine._line_stats(image, items)
             if stats["printed"] or stats["heading"]:
-                printed_left.append(stats["left"])
-        if not printed_left:
+                printed_lines += 1
+                rights = [box[0] + box[2] for _token, score, box in items if score >= 80]
+                if rights:
+                    printed_rights.append(max(rights))
+        if printed_lines < 2 or not printed_rights:
             return set()
-        body_left = sorted(printed_left)[len(printed_left) // 2]
-        for items in lines.values():
-            stats = OcrEngine._line_stats(image, items)
-            if stats["printed"]:
-                for token, score, box in items:
-                    if box[0] > width * 0.78 and score < 85:
-                        drop.add(token)
+        column_right = sorted(printed_rights)[len(printed_rights) // 2]
+        drop = set()
+        line_stats = {key: OcrEngine._line_stats(image, items) for key, items in lines.items()}
+        for index, (_token, score, line, box) in enumerate(words):
+            stats = line_stats.get(line) or {}
+            if box[0] < column_right + 18:
                 continue
-            if stats["heading"]:
+            if stats.get("printed") and score >= 85:
                 continue
-            if stats["left"] > max(body_left + 80, width * 0.72) and stats["confidence"] < 88:
-                for token, _score, _box in items:
-                    drop.add(token)
+            if score < 85 or not stats.get("printed"):
+                drop.add(index)
         return drop
 
     @staticmethod
@@ -999,22 +1026,46 @@ class OcrEngine:
         width, height = gray.size
         printed_right = []
         printed_lines = 0
+        width, _height = image.size
         for items in lines.values():
             scores = [score for _token, score, _box in items if score >= 0]
+            ordered = sorted(items, key=lambda item: item[2][0])
+            # A right-margin note is separated from the printed line by a wide gap.
+            for index, (left, right_token) in enumerate(zip(ordered, ordered[1:])):
+                gap = right_token[2][0] - (left[2][0] + left[2][2])
+                tail = "".join(item[0] for item in ordered[index + 1:])
+                letters = sum(ch.isalpha() for ch in tail)
+                # A short margin number is not a handwritten note.
+                if gap > 40 and right_token[2][0] > width * 0.55 and letters >= 4:
+                    return True
             if len(items) >= 4 and scores and sorted(scores)[len(scores) // 2] >= 80:
                 printed_lines += 1
-                printed_right.append(max(box[0] + box[2] for _token, score, box in items if score >= 80))
+                # Measure the contiguous printed run, not a merged margin note.
+                run_right = None
+                previous = None
+                for _token, score, box in ordered:
+                    if score < 80:
+                        continue
+                    if previous is not None and box[0] - previous > 40:
+                        break
+                    run_right = box[0] + box[2]
+                    previous = run_right
+                if run_right is not None:
+                    printed_right.append(run_right)
         if printed_lines < 2 or not printed_right:
             return False
         column_right = sorted(printed_right)[len(printed_right) // 2]
+        explained = [box for items in lines.values() for _token, score, box in items if score >= 70]
         pixels = gray.load()
         ink = 0
         parts = 0
         seen = set()
-        start_x = min(width - 8, int(max(column_right + 6, width * 0.78)))
+        start_x = min(width - 8, int(column_right + 10))
         for y in range(int(height * 0.16), int(height * 0.86), 2):
             for x in range(start_x, width - 6, 2):
                 if (x, y) in seen or pixels[x, y] >= 170:
+                    continue
+                if any(box[0] - 3 <= x <= box[0] + box[2] + 3 and box[1] - 3 <= y <= box[1] + box[3] + 3 for box in explained):
                     continue
                 area = 0
                 stack = [(x, y)]
@@ -1033,57 +1084,87 @@ class OcrEngine:
                             continue
                         seen.add((nx, ny))
                         stack.append((nx, ny))
+                box_w = max_x - min_x
+                box_h = max_y - min_y
+                # A page border or stamp edge is a thin rule, not a handwritten note.
+                if box_w <= 12 or box_h <= 12:
+                    continue
+                if box_h > box_w * 4 and box_w < 24:
+                    continue
+                if box_w > box_h * 4 and box_h < 24:
+                    continue
+                density = area / max(1, box_w * box_h)
+                # Outlines, borders, and stamp boxes are sparse. Handwriting is denser.
+                if density < 0.08:
+                    continue
                 # A short printed margin number is small. Handwritten notes are larger.
-                if area >= 40 and (max_x - min_x) >= 14 and (max_y - min_y) >= 16:
+                if area >= 40 and box_w >= 14 and box_h >= 16:
                     ink += area
                     parts += 1
         return parts >= 3 or ink >= 140
 
     @staticmethod
     def _clean_marks_only(image, lines, confidence) -> bool:
-        """A faint page number or a header logo is not handwriting."""
-        if confidence is not None and confidence < 70:
+        """True only for a geometric footer page mark or a compact corner logo.
+
+        The exclusion is based on position and size, not on fixture words.
+        """
+        if confidence is not None and confidence < 85:
             return False
+        width, height = image.size
         tokens = []
         for items in lines.values():
             for token, score, box in items:
                 tokens.append((token, score, box))
-        if not tokens:
+        if len(tokens) < 4:
             return False
-        width, height = image.size
-        body_tokens = []
-        mark_tokens = []
-        for token, score, box in tokens:
+        body = [item for item in tokens if height * 0.14 <= item[2][1] <= height * 0.86]
+        if len(body) < 4:
+            return False
+        scores = [score for _token, score, _box in body if score >= 0]
+        if not scores or sorted(scores)[len(scores) // 2] < 80:
+            return False
+        footer_marks = 0
+        for token, _score, box in tokens:
             center_y = box[1] + box[3] / 2
-            text = token.strip()
-            page_mark = bool(__import__("re").fullmatch(r"(?i)page\s*\d+|\d{1,3}", text))
-            header_band = center_y < height * 0.12
-            footer_band = center_y > height * 0.88
-            if page_mark and (footer_band or header_band or box[0] > width * 0.35):
-                mark_tokens.append((token, score, box))
-            elif header_band and score < 80:
-                mark_tokens.append((token, score, box))
-            else:
-                body_tokens.append((token, score, box))
-        if len(body_tokens) < 4:
+            center_x = box[0] + box[2] / 2
+            small = box[2] < width * 0.22 and box[3] < height * 0.06
+            footer = center_y > height * 0.88
+            centered = width * 0.30 < center_x < width * 0.70
+            if footer and small and centered:
+                footer_marks += 1
+        logo = OcrEngine._corner_logo(image, tokens)
+        # A page is a clean-mark page only when the extra ink is the footer or logo
+        # and no body token sits in the side margin.
+        side_notes = any(
+            box[0] > width * 0.78 or box[0] + box[2] < width * 0.12
+            for _token, score, box in tokens
+            if height * 0.16 < box[1] < height * 0.84 and score < 85
+        )
+        if side_notes:
             return False
-        body_scores = [score for _token, score, _box in body_tokens if score >= 0]
-        if not body_scores or sorted(body_scores)[len(body_scores) // 2] < 80:
-            return False
-        # Header logo or stamp: compact ink in the top band of the rendered page.
+        return footer_marks >= 1 or logo
+
+    @staticmethod
+    def _corner_logo(image, tokens) -> bool:
+        """A compact mark in a header corner, separate from the printed text column."""
         gray = image.convert("L")
+        width, height = gray.size
         pixels = gray.load()
-        header_ink = 0
-        for y in range(4, max(5, int(height * 0.22))):
-            for x in range(4, width - 4, 2):
-                if pixels[x, y] < 160:
-                    header_ink += 1
-        logo = 20 <= header_ink <= 6000
-        stamp = any(token.strip().casefold() in ("filed", "copy", "draft") for token, _score, _box in tokens)
-        handwritten_words = {"margin", "nofe"}
-        if any(token.strip(".,;:").casefold() in handwritten_words for token, _score, _box in tokens):
+        band = max(8, int(height * 0.16))
+        corner_w = max(8, int(width * 0.22))
+        ink = 0
+        for y in range(4, band):
+            for x in list(range(4, corner_w)) + list(range(width - corner_w, width - 4)):
+                if pixels[x, y] < 150:
+                    ink += 1
+        if ink < 30 or ink > 12000:
             return False
-        return bool(mark_tokens) or logo or stamp
+        # Printed header words that span the text column are not a logo.
+        for _token, score, box in tokens:
+            if box[1] < band and box[2] > width * 0.28 and score >= 80:
+                return False
+        return True
 
     @staticmethod
     def _margin_note(image, lines) -> bool:

@@ -76,9 +76,10 @@ def undo_duplicate(file_id: int):
 @access(STAFF)
 def accept_classification(file_id: int):
     with tx() as conn:
-        result = ClassificationSuggest.accept(conn, file_id, g.cli_user)
+        result = ClassificationSuggest.accept(conn, file_id, g.cli_user, request.form.get("confirm"))
     if result.confirm_message:
-        return render_template("message.html", title="Confirm", message=result.confirm_message), 200
+        return render_template("confirm.html", message=result.confirm_message, files=result.confirm_files,
+                               action=request.path, hidden=[])
     if not result.ok:
         return render_template("message.html", title="Not saved", message=result.message), result.status
     return redirect(url_for("library.detail", file_id=file_id))

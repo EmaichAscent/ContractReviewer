@@ -79,8 +79,8 @@ def create_app(settings: Settings | None = None, extra_blueprints=(), **config_o
         from .processing import ExtractExisting
         try:
             ExtractExisting.run(app)
-        except Exception:
-            app.logger.exception("extract existing failed")
+        except Exception as exc:
+            app.logger.error("extract existing failed error=%s", type(exc).__name__)
     original_dispose = engine.dispose
 
     def _dispose(*args, **kwargs):

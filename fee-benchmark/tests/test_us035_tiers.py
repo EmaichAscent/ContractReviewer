@@ -127,6 +127,19 @@ def test_tc_035_7_reviewer_and_admin_see_all_tiers(admin_client, reviewer_client
     for client in (admin_client, reviewer_client):
         page = client.get(f"/files/{file_id}/fees")
         assert page.status_code == 200
-        assert b"1000" in page.data or b"1,000" in page.data or b"10" in page.data
+        for bound in (b"1000", b"2000", b"5000"):
+            assert bound in page.data or bound.replace(b"000", b",000") in page.data
+        assert b"10" in page.data and b"8" in page.data and b"5" in page.data
         detail = client.get(f"/fees/{fee['id']}")
         assert detail.status_code == 200
+        for bound in (b"1000", b"2000", b"5000"):
+            assert bound in detail.data or bound.replace(b"000", b",000") in detail.data
+
+
+def test_tier_table_in_word_and_pdf_creates_one_tiered_fee(admin_client, app, owner_engine):
+    for name, data in (("tiers.docx", MadeUpFees.docx_tier_table()), ("tiers-table.pdf", MadeUpFees.pdf_tier_table())):
+        file_id = extract_agreement(admin_client, app, name, data)
+        fee = _tier_fee(owner_engine, file_id)
+        assert fee is not None, name
+        assert len(fee["tiers"]) == 3
+        assert fee["tiers"][-1]["upper_bound"] is None

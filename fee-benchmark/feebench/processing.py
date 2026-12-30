@@ -72,8 +72,7 @@ class Processing:
             run(conn, "UPDATE stored_files SET processing_status='Read' WHERE id=:id", id=file_id)
             Processing._event(conn, file_id, "Read")
             row = one(conn, "SELECT * FROM stored_files WHERE id=:id", id=file_id)
-        if (row["classification"] == "agreement" and not row.get("duplicate_excluded")
-                and row["processing_status"] in ("Read", "Extracted")):
+        if Processing.eligible(row) and row["processing_status"] in ("Read", "Extracted"):
             Processing.extract_file(conn, file_id)
 
     @staticmethod
@@ -171,8 +170,8 @@ class Processing:
                 Processing._store_success(engine, root, file_id, result, finished)
             except ReadFailure as exc:
                 Processing._store_failure(engine, file_id, exc.reason, finished)
-            except Exception:
-                log.exception("reading failed for file_id=%s", file_id)
+            except Exception as exc:
+                log.error("reading failed file_id=%s error=%s", file_id, type(exc).__name__)
                 Processing._store_failure(engine, file_id, "Corrupt file", finished)
             return True
 
@@ -265,10 +264,13 @@ class Processing:
                     f=file_id, n=page.page_number, b=page.body, k=page.page_kind, o=page.ocr_applied,
                     c=page.ocr_confidence, l=page.low_quality, r=page.rotation,
                     cells=None if page.cells is None else __import__("json").dumps(page.cells))
+            page_rows = [{"page_number": page.page_number, "body": page.body} for page in result.pages]
             for index, grid in enumerate(result.tables, start=1):
-                run(conn, """INSERT INTO file_tables (file_id, table_index, grid)
-                             VALUES (:f, :i, CAST(:g AS jsonb))""",
-                    f=file_id, i=index, g=__import__("json").dumps(grid))
+                from .extract import FeeFinder
+                page_number = FeeFinder._page_for_grid(page_rows, grid)
+                run(conn, """INSERT INTO file_tables (file_id, table_index, grid, page_number)
+                             VALUES (:f, :i, CAST(:g AS jsonb), :p)""",
+                    f=file_id, i=index, g=__import__("json").dumps(grid), p=page_number)
             for sheet in result.sheets:
                 run(conn, """INSERT INTO file_sheets (file_id, sheet_name, hidden, grid, merged)
                              VALUES (:f, :n, :h, CAST(:g AS jsonb), CAST(:m AS jsonb))""",
@@ -292,8 +294,7 @@ class Processing:
             DateSuggest.store(conn, file_id, pages)
             NearDuplicates.refresh_file(conn, file_id)
             fresh = one(conn, "SELECT * FROM stored_files WHERE id=:id", id=file_id)
-            if (fresh["classification"] == "agreement" and not fresh.get("duplicate_excluded")
-                    and status == "Read"):
+            if Processing.eligible(fresh) and status == "Read":
                 Processing.extract_file(conn, file_id)
         log.info("read finished file_id=%s pages=%s", file_id, len(result.pages))
 
@@ -328,7 +329,9 @@ class Processing:
 class ExtractExisting:
     """Go-live pull-out of fees from files already read (Decision Q1).
 
-    Runs automatically, is safe to run twice, and logs counts only.
+    Runs automatically, is safe to run twice, and records counts only.
+    Eligibility stays in Processing.eligible so the rule can change in one place.
+    Which files get fees pulled out is still limited to Agreement files.
     """
 
     @staticmethod
@@ -339,13 +342,11 @@ class ExtractExisting:
         failures = 0
         with engine.begin() as conn:
             conn.execute(__import__("sqlalchemy").text("SELECT pg_advisory_xact_lock(424243)"))
-            rows = all_rows(conn, """SELECT id FROM stored_files
+            rows = all_rows(conn, """SELECT * FROM stored_files
                                       WHERE removed_at IS NULL
-                                        AND classification='agreement'
-                                        AND duplicate_excluded=false
                                         AND processing_status='Read'
                                       ORDER BY id""")
-            ids = [row["id"] for row in rows]
+            ids = [row["id"] for row in rows if Processing.eligible(row)]
         for file_id in ids:
             try:
                 with engine.begin() as conn:
@@ -355,9 +356,11 @@ class ExtractExisting:
                     found = Processing.extract_file(conn, file_id)
                     files_processed += 1
                     fees_found += found
-            except Exception:
+            except Exception as exc:
                 failures += 1
-                log.exception("extract existing failed file_id=%s", file_id)
+                log.error("extract existing failed file_id=%s error=%s", file_id, type(exc).__name__)
+        if files_processed == 0 and failures == 0:
+            return {"files_processed": 0, "fees_found": 0, "failures": 0}
         with engine.begin() as conn:
             run(conn, """INSERT INTO extract_existing_runs (ran_at, files_processed, fees_found, failures)
                          VALUES (:t, :f, :e, :x)""",
@@ -366,8 +369,8 @@ class ExtractExisting:
                          actor=None, actor_email="system:extract-existing",
                          details={"files_processed": files_processed, "fees_found": fees_found,
                                   "failures": failures})
-        log.info("extract existing finished files_processed=%s fees_found=%s failures=%s",
-                 files_processed, fees_found, failures)
+        log.warning("extract existing finished files_processed=%s fees_found=%s failures=%s",
+                    files_processed, fees_found, failures)
         return {"files_processed": files_processed, "fees_found": fees_found, "failures": failures}
 
 
@@ -390,8 +393,8 @@ class ProcessingWorker:
         while not self._stop.is_set():
             try:
                 worked = Processing.process_one(self.app)
-            except Exception:
-                log.exception("reader loop error")
+            except Exception as exc:
+                log.error("reader loop error error=%s", type(exc).__name__)
                 worked = False
             if not worked:
                 self._stop.wait(0.2)

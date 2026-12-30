@@ -81,10 +81,12 @@ class AmountRules:
     )
 
     RANGE = re.compile(
-        r"\$?\s*\d[\d,]*(?:\.\d+)?\s*(?:to|-|–|—)\s*\$?\s*\d[\d,]*(?:\.\d+)?",
+        r"\$\s*\d[\d,]*(?:\.\d+)?\s*(?:to|-|–|—)\s*\$?\s*\d[\d,]*(?:\.\d+)?"
+        r"|\$?\s*\d[\d,]*(?:\.\d+)?\s+to\s+\$?\s*\d[\d,]*(?:\.\d+)?",
         re.IGNORECASE,
     )
     DOLLAR = re.compile(r"\$\s*(\d[\d,]*(?:\.\d+)?)")
+    BARE_AMOUNT = re.compile(r"(?<![\d.])(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+\.\d+)(?![\d])")
     PERCENT = re.compile(r"(\d+(?:\.\d+)?)\s*(?:%|percent\b)", re.IGNORECASE)
     PLUS_NOTE = re.compile(r"\bplus\s+([a-z][a-z\s/-]{1,40})", re.IGNORECASE)
 
@@ -134,8 +136,11 @@ class AmountRules:
                 amount_text="",
             )
             return AmountRules._finish(result, raw)
-        bare = re.search(r"\b(\d+(?:\.\d+)?)\b", raw)
-        if bare and result["unit_basis"]:
+        # A bare number is an amount only when the text is itself a fee amount,
+        # such as a spreadsheet cell "1,200" or "12.50". A unit phrase alone,
+        # as in "within 15 days" or "12 per year", is not a dollar fee.
+        bare = AmountRules.BARE_AMOUNT.fullmatch(raw.replace(" ", ""))
+        if bare:
             result.update(
                 amount_kind="Dollar amount",
                 amount=AmountRules._decimal(bare.group(1)),
@@ -195,7 +200,7 @@ class AmountRules:
     @staticmethod
     def _decimal(raw: str) -> Decimal | None:
         try:
-            value = Decimal(raw.replace(",", ""))
+            value = Decimal(str(raw).replace(",", "").replace("$", "").strip())
         except (InvalidOperation, AttributeError):
             return None
         if not value.is_finite() or value < 0:

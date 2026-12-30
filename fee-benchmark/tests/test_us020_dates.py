@@ -87,6 +87,9 @@ def test_tc_020_8_staff_date_is_not_replaced_by_suggestion(admin_client, app, ow
     admin_client.post(f"/files/{file_id}/classification", data={"classification": "agreement"})
     admin_client.post(f"/files/{file_id}/contract-date", data={
         "precision": "full", "contract_date": "2020-01-15", "date_type": "effective"})
+    with owner_engine.begin() as conn:
+        conn.execute(text(
+            "UPDATE stored_files SET processing_status='Uploaded', read_queued=true WHERE id=:id"), {"id": file_id})
     drain(app)
     assert str(file_row(owner_engine, file_id)["contract_date"]) == "2020-01-15"
     page = admin_client.get(f"/files/{file_id}")

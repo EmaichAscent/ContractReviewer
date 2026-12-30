@@ -76,7 +76,131 @@ class MadeUpFees:
 
     @staticmethod
     def pdf_unit_amount_columns() -> bytes:
-        return MadeUpFees.pdf_table(TABLE_ROWS[:3], "Made-up Fee Unit Amount columns")
+        buf = io.BytesIO()
+        pdf = canvas.Canvas(buf, pagesize=letter)
+        pdf.setFont("Times-Roman", 14)
+        pdf.drawString(72, 740, "Made-up Fee Unit Amount columns")
+        pdf.drawString(72, 720, "Maple Harbor Community Association sample for testing only.")
+        rows = [("Fee", "Unit", "Amount")] + [(name, unit, amount) for name, amount, unit in TABLE_ROWS[:3]]
+        MadeUpFees._draw_table(pdf, 72, 680, rows)
+        pdf.save()
+        return buf.getvalue()
+
+    @staticmethod
+    def pdf_service_fee_unit() -> bytes:
+        buf = io.BytesIO()
+        pdf = canvas.Canvas(buf, pagesize=letter)
+        pdf.setFont("Times-Roman", 14)
+        pdf.drawString(72, 740, "Made-up Service Fee Unit columns")
+        rows = [("Service", "Fee", "Unit"), ("Certified mailings", "$12.50", "Per letter"),
+                ("Scans", "$0.25", "Per page")]
+        MadeUpFees._draw_table(pdf, 72, 700, rows)
+        pdf.save()
+        return buf.getvalue()
+
+    @staticmethod
+    def pdf_two_group_headings() -> bytes:
+        buf = io.BytesIO()
+        pdf = canvas.Canvas(buf, pagesize=letter)
+        pdf.setFont("Times-Roman", 14)
+        pdf.drawString(72, 740, "Made-up grouped fee schedule")
+        pdf.drawString(72, 710, "Office services")
+        MadeUpFees._draw_table(pdf, 72, 690, [("Fee", "Amount", "Unit"), TABLE_ROWS[1], TABLE_ROWS[2]])
+        pdf.drawString(72, 600, "Additional services")
+        MadeUpFees._draw_table(pdf, 72, 580, [("Fee", "Amount", "Unit"), TABLE_ROWS[8], TABLE_ROWS[9]])
+        pdf.save()
+        return buf.getvalue()
+
+    @staticmethod
+    def docx_table_page_two() -> bytes:
+        from docx import Document
+
+        doc = Document()
+        doc.add_paragraph("Maple Harbor made-up cover page with enough letters to read.")
+        doc.add_page_break()
+        doc.add_paragraph("Second page made-up fee table.")
+        table = doc.add_table(rows=3, cols=3)
+        table.cell(0, 0).text = "Fee"
+        table.cell(0, 1).text = "Amount"
+        table.cell(0, 2).text = "Unit"
+        table.cell(1, 0).text = "Certified mailings"
+        table.cell(1, 1).text = "$12.50"
+        table.cell(1, 2).text = "Per letter"
+        table.cell(2, 0).text = "Scans"
+        table.cell(2, 1).text = "$0.25"
+        table.cell(2, 2).text = "Per page"
+        buf = io.BytesIO()
+        doc.save(buf)
+        return buf.getvalue()
+
+    @staticmethod
+    def docx_tier_table() -> bytes:
+        from docx import Document
+
+        doc = Document()
+        doc.add_paragraph("Capital project coordination fee")
+        table = doc.add_table(rows=4, cols=2)
+        table.cell(0, 0).text = "Range"
+        table.cell(0, 1).text = "Rate"
+        table.cell(1, 0).text = "$1,000 to $2,000"
+        table.cell(1, 1).text = "10%"
+        table.cell(2, 0).text = "$2,000 to $5,000"
+        table.cell(2, 1).text = "8%"
+        table.cell(3, 0).text = "$5,000 and over"
+        table.cell(3, 1).text = "5%"
+        buf = io.BytesIO()
+        doc.save(buf)
+        return buf.getvalue()
+
+    @staticmethod
+    def pdf_tier_table() -> bytes:
+        buf = io.BytesIO()
+        pdf = canvas.Canvas(buf, pagesize=letter)
+        pdf.setFont("Times-Roman", 14)
+        pdf.drawString(72, 740, "Capital project coordination fee")
+        MadeUpFees._draw_table(pdf, 72, 700, [
+            ("Range", "Rate", ""),
+            ("$1,000 to $2,000", "10%", ""),
+            ("$2,000 to $5,000", "8%", ""),
+            ("$5,000 and over", "5%", ""),
+        ])
+        pdf.save()
+        return buf.getvalue()
+
+    @staticmethod
+    def xlsx_numeric_amount() -> bytes:
+        book = Workbook()
+        page = book.active
+        page.title = "Fees"
+        page["A1"] = "Fee"
+        page["B1"] = "Amount"
+        page["A2"] = "Made-up numeric levy"
+        page["B2"] = 1200
+        buf = io.BytesIO()
+        book.save(buf)
+        return buf.getvalue()
+
+    @staticmethod
+    def docx_tracked_fees() -> bytes:
+        document = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    <w:p><w:r><w:t>Visible made-up sentence for the association.</w:t></w:r></w:p>
+    <w:p>
+      <w:ins w:id="1" w:author="Tester" w:date="2026-01-01T00:00:00Z">
+        <w:r><w:t>Inserted made-up fee is billed at $25 per letter.</w:t></w:r>
+      </w:ins>
+    </w:p>
+    <w:p>
+      <w:del w:id="2" w:author="Tester" w:date="2026-01-01T00:00:00Z">
+        <w:r><w:delText>Deleted made-up fee line is billed at $99 per letter.</w:delText></w:r>
+      </w:del>
+    </w:p>
+  </w:body>
+</w:document>
+"""
+        from madeup_docs import MadeUpDocs
+        return MadeUpDocs._docx_from_document_xml(document)
 
     @staticmethod
     def pdf_non_fee_table() -> bytes:
@@ -189,7 +313,20 @@ class MadeUpFees:
             "The manager files sample notices and sample records for the made-up community. "
             "The association keeps sample records and sample notices for the made-up community. "
         )
-        return MadeUpFees.pdf_sentences([words, words, extra or "Closing made-up line for the file."])
+        closing = extra or "Closing made-up line for the file."
+        if extra == "sixty":
+            other = (
+                "A different vendor lists office supplies and a sample calendar for unrelated notes. "
+                "The vendor files unrelated calendars and office supplies for the sample desk."
+            )
+            return MadeUpFees.pdf_sentences([
+                words,
+                other,
+                "Closing made-up line for the sixty copy.",
+            ])
+        if extra == "ninetyfive":
+            closing = "Closing made-up line for the near copy only."
+        return MadeUpFees.pdf_sentences([words, words, closing])
 
     @staticmethod
     def different_text_pdf() -> bytes:
@@ -317,9 +454,44 @@ SENTENCE_LINES = [
 ]
 
 SENTENCE_ANSWER_KEY = {
-    "sent-a.pdf": SENTENCE_LINES,
-    "sent-b.pdf": SENTENCE_LINES,
-    "sent-c.pdf": SENTENCE_LINES,
-    "sent-d.pdf": SENTENCE_LINES,
-    "sent-e.pdf": SENTENCE_LINES,
+    "sent-a.pdf": [
+        "Reminder letters are billed at $25 per letter.",
+        "The management fee is $1,200 per month.",
+        "Certified mailings are charged at $12.50 per letter.",
+        "Scans are billed at $0.25 per page.",
+        "A meeting is billed at $75 per meeting.",
+        "After hours calls are charged at $40 per call.",
+    ],
+    "sent-b.pdf": [
+        "Coupon books are billed at $8.00 per book.",
+        "Statements are charged at $1.10 per statement.",
+        "Envelopes are billed at $0.40 per envelope.",
+        "Copies are charged at $0.15 per page.",
+        "Insurance claims are billed at $90 per claim.",
+        "Manual deposits are charged at $5 per payment.",
+    ],
+    "sent-c.pdf": [
+        "1099 processing is billed at $15 per 1099.",
+        "Meeting minutes are charged at $75 per meeting.",
+        "After-hours calls are billed at $40 per call.",
+        "Owner billings are charged at $2 per owner billing.",
+        "Archive boxes are billed at $13 per archive box per month.",
+        "System access is charged at $11 per system per month.",
+    ],
+    "sent-d.pdf": [
+        "The transfer fee is $50 one time.",
+        "A resale package fee is $150 one time.",
+        "Late notices are billed at $20 per notice.",
+        "Returned checks are charged at $4 per check.",
+        "The tech fee is $25 per month.",
+        "Postage is billed at cost.",
+    ],
+    "sent-e.pdf": [
+        "Welcome letters are billed at $12.50 per letter.",
+        "The administrative fee is $30 per month.",
+        "Key replacements are charged at $15 per item.",
+        "Amenity reservations are billed at $10 per item.",
+        "Collection letters are charged at $18 per letter.",
+        "The annual budget fee is $900 per year.",
+    ],
 }

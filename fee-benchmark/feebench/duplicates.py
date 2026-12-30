@@ -54,8 +54,10 @@ class NearDuplicates:
     def same_client(left: dict, right: dict) -> bool:
         left_id = NearDuplicates._client_id(left)
         right_id = NearDuplicates._client_id(right)
+        # Strict Q2: compare only when both files have the same assigned client.
+        # A file with no client is never compared with anything.
         if left_id is None or right_id is None:
-            return left_id is None and right_id is None
+            return False
         return left_id == right_id
 
     @staticmethod
@@ -63,6 +65,13 @@ class NearDuplicates:
         if row.get("attached_to") and row.get("parent_client_id") is not None:
             return row.get("parent_client_id")
         return row.get("client_id") if row.get("client_id") is not None else row.get("eff_client_id")
+
+    @staticmethod
+    def refresh_with_attachments(conn, file_id: int) -> None:
+        NearDuplicates.refresh_file(conn, file_id)
+        kids = all_rows(conn, "SELECT id FROM stored_files WHERE attached_to=:id AND removed_at IS NULL", id=file_id)
+        for kid in kids:
+            NearDuplicates.refresh_file(conn, kid["id"])
 
     @staticmethod
     def refresh_file(conn, file_id: int) -> None:
@@ -118,9 +127,11 @@ class NearDuplicates:
         row = one(conn, "SELECT * FROM stored_files WHERE id=:id FOR UPDATE", id=file_id)
         if row is None:
             return Result(False, "File not found", 404)
+        if not NearDuplicates.flags_for(conn, file_id):
+            return Result(False, "No duplicate flag")
         run(conn, "UPDATE stored_files SET duplicate_excluded=true, extract_queued=false WHERE id=:id", id=file_id)
         run(conn, """UPDATE near_duplicate_flags SET resolved='excluded'
-                      WHERE file_id=:id AND resolved IS NULL""", id=file_id)
+                      WHERE resolved IS NULL AND (file_id=:id OR other_file_id=:id)""", id=file_id)
         audit.record(conn, action="file.duplicate_exclude", object_type="file", object_id=file_id, actor=actor,
                      new={"duplicate_excluded": True})
         return Result(True, "Saved")
@@ -137,6 +148,7 @@ class NearDuplicates:
                       WHERE resolved='excluded' AND (file_id=:id OR other_file_id=:id)""", id=file_id)
         audit.record(conn, action="file.duplicate_undo", object_type="file", object_id=file_id, actor=actor,
                      new={"duplicate_excluded": False})
+        NearDuplicates.refresh_file(conn, file_id)
         from .processing import Processing
         Processing.after_classify(conn, file_id)
         return Result(True, "Saved")

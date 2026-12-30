@@ -52,15 +52,56 @@ def test_tc_019_4_accept_saves_classification_and_suggestion_alone_does_not(admi
 
 
 def test_tc_019_5_twenty_made_up_files_match_at_least_80_percent(admin_client, app, owner_engine):
-    samples = []
-    for index in range(12):
-        samples.append((f"agree-{index}.pdf", MadeUpFees.first_page_agreement(), "agreement"))
-    for word, slug in (("template", "template"), ("sample", "sample"), ("scorecard", "scorecard"),
-                       ("draft", "draft"), ("proposal", "proposal"), ("form", "form"),
-                       ("template-two", "template"), ("sample-two", "sample")):
-        name = f"made-up-{word}.pdf"
-        samples.append((name, MadeUpFees.pdf_sentences(
-            ["Maple Harbor Community Association made-up page with enough letters."]), slug))
+    samples = [
+        ("plain-a.pdf", MadeUpFees.pdf_sentences([
+            "Management Agreement", "Maple Court made-up terms for the first community.",
+            "Signature: ______________________", "In witness whereof the parties sign."]), "agreement"),
+        ("plain-b.pdf", MadeUpFees.pdf_sentences([
+            "Management Agreement", "Oak Ridge made-up terms for the second community.",
+            "Signed by the board president.", "Signature block follows this line."]), "agreement"),
+        ("plain-c.pdf", MadeUpFees.pdf_sentences([
+            "Management Agreement", "Pine Hollow made-up terms for the third community.",
+            "In witness whereof the manager and the association sign."]), "agreement"),
+        ("plain-d.pdf", MadeUpFees.pdf_sentences([
+            "Management Agreement", "Cedar Lane made-up terms for the fourth community.",
+            "/s/ Jordan Sample", "The parties sign below."]), "agreement"),
+        ("packet-one.pdf", MadeUpFees.pdf_sentences([
+            "This template page lists blank fee lines for a made-up association."]), "template"),
+        ("packet-two.pdf", MadeUpFees.pdf_sentences([
+            "This sample page shows a made-up notice with no signature block."]), "sample"),
+        ("packet-three.pdf", MadeUpFees.pdf_sentences([
+            "This scorecard page records made-up review marks only."]), "scorecard"),
+        ("packet-four.pdf", MadeUpFees.pdf_sentences([
+            "This draft page is an unfinished made-up agreement."]), "draft"),
+        ("packet-five.pdf", MadeUpFees.pdf_sentences([
+            "This proposal page offers made-up services to a community."]), "proposal"),
+        ("packet-six.pdf", MadeUpFees.pdf_sentences([
+            "This form page collects made-up owner details."]), "form"),
+        ("packet-seven.pdf", MadeUpFees.pdf_sentences([
+            "This redline page marks made-up edits in the margin."]), "draft"),
+        ("plain-e.pdf", MadeUpFees.pdf_sentences([
+            "Management Agreement", "Willow Bend made-up terms for the fifth community.",
+            "Signature: ______________________"]), "agreement"),
+        ("plain-f.pdf", MadeUpFees.pdf_sentences([
+            "Management Agreement", "Birch Park made-up terms for the sixth community.",
+            "In witness whereof both parties sign this page."]), "agreement"),
+        ("packet-eight.pdf", MadeUpFees.pdf_sentences([
+            "A second template packet for a different made-up association."]), "template"),
+        ("packet-nine.pdf", MadeUpFees.pdf_sentences([
+            "A second sample letter for a different made-up community."]), "sample"),
+        ("plain-g.pdf", MadeUpFees.pdf_sentences([
+            "Management Agreement", "Aspen Court made-up terms for the seventh community.",
+            "Signed by the treasurer.", "Signature: ______________________"]), "agreement"),
+        ("packet-ten.pdf", MadeUpFees.pdf_sentences([
+            "Another draft of a made-up management packet."]), "draft"),
+        ("plain-h.pdf", MadeUpFees.pdf_sentences([
+            "Management Agreement", "Elm Street made-up terms for the eighth community.",
+            "In witness whereof the parties sign."]), "agreement"),
+        ("packet-eleven.pdf", MadeUpFees.pdf_sentences([
+            "A second proposal for made-up after-hours coverage."]), "proposal"),
+        ("packet-twelve.pdf", MadeUpFees.pdf_sentences([
+            "A second form for made-up architectural requests."]), "form"),
+    ]
     hits = 0
     for name, data, expected in samples:
         file_id = store(admin_client, name, data)
@@ -90,6 +131,10 @@ def test_tc_019_7_staff_classification_is_not_replaced_by_suggestion(admin_clien
         ["Maple Harbor Community Association made-up page with enough letters."]))
     drain(app)
     admin_client.post(f"/files/{file_id}/classification", data={"classification": "sample"})
+    with owner_engine.begin() as conn:
+        conn.execute(__import__("sqlalchemy").text(
+            "UPDATE stored_files SET processing_status='Uploaded', read_queued=true WHERE id=:id"), {"id": file_id})
+    drain(app)
     page = admin_client.get(f"/files/{file_id}")
     assert file_row(owner_engine, file_id)["classification"] == "sample"
     assert b"Sample" in page.data

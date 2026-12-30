@@ -31,13 +31,28 @@ def test_tc_034_2_management_fee_sentence_maps_to_management_fee(admin_client, a
 
 
 def test_tc_034_3_table_and_sentence_same_fee_are_not_duplicated(admin_client, app, owner_engine):
-    from madeup_fees import TABLE_ROWS
-    # Same name, amount, and page in a table row and a sentence.
-    pdf = MadeUpFees.pdf_table([("Certified mailings", "$12.50", "Per letter")])
-    file_id = extract_agreement(admin_client, app, "dedupe.pdf", pdf)
+    import io
+    from reportlab.lib.pagesizes import letter
+    from reportlab.pdfgen import canvas
+
+    buf = io.BytesIO()
+    pdf = canvas.Canvas(buf, pagesize=letter)
+    pdf.setFont("Times-Roman", 12)
+    pdf.drawString(72, 740, "Maple Harbor Community Association made-up agreement.")
+    MadeUpFees._draw_table(pdf, 72, 700, [
+        ("Fee", "Amount", "Unit"),
+        ("Certified mailings", "$12.50", "Per letter"),
+    ])
+    pdf.drawString(72, 620, "Certified mailings are charged at $12.50 per letter.")
+    pdf.drawString(72, 600, "Certified mailings are charged at $18.00 per letter.")
+    pdf.save()
+    file_id = extract_agreement(admin_client, app, "dedupe.pdf", buf.getvalue())
     found = [row for row in fees_for(owner_engine, file_id)
-             if "certified mailing" in row["name_as_written"].casefold()]
-    assert len(found) == 1
+             if "certified mailing" in (row["name_as_written"] or "").casefold()
+             or "certified mailing" in (row["source_text"] or "").casefold()]
+    amounts = [float(row["amount"]) for row in found if row["amount"] is not None]
+    assert amounts.count(12.50) == 1
+    assert 18.00 in amounts
 
 
 def test_tc_034_4_amount_without_fee_word_creates_no_fee(admin_client, app, owner_engine):
@@ -55,8 +70,15 @@ def test_tc_034_5_five_sentence_fixtures_find_at_least_70_percent(admin_client, 
     for name, lines in SENTENCE_ANSWER_KEY.items():
         marked += len(lines)
         file_id = extract_agreement(admin_client, app, name, MadeUpFees.pdf_sentences(lines))
-        blob = " ".join(row["source_text"] for row in fees_for(owner_engine, file_id))
-        hits += sum(1 for line in lines if line[:20] in blob or line.split()[0] in blob)
+        blob = " ".join(
+            f"{row['name_as_written']} {row['source_text']} {row['amount']}"
+            for row in fees_for(owner_engine, file_id)
+        ).casefold()
+        for line in lines:
+            words = [word.strip(".,").casefold() for word in line.split() if len(word) > 3]
+            amount = next((word for word in line.replace(",", "").split() if word.startswith("$") or word[:1].isdigit()), "")
+            if words and words[0] in blob and (not amount or amount.lstrip("$").casefold() in blob.replace(",", "")):
+                hits += 1
     assert marked == 30
     assert hits >= 21
 

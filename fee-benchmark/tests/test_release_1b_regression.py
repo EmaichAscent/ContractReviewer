@@ -52,15 +52,20 @@ def test_tc_028_6_extraction_logs_contain_no_document_text(admin_client, app, ow
 
 
 def test_tc_029_4_tracked_changes_keep_inserted_fees_only(admin_client, app, owner_engine):
-    file_id = store(admin_client, "tracked-fees.docx", MadeUpDocs.docx_tracked())
+    file_id = store(admin_client, "tracked-fees.docx", MadeUpFees.docx_tracked_fees())
     drain(app)
     admin_client.post(f"/files/{file_id}/classification", data={"classification": "agreement"})
+    drain(app)
     page = admin_client.get(f"/files/{file_id}")
     assert b"Contains tracked changes" in page.data
     body = " ".join(row["body"] for row in pages(owner_engine, file_id))
-    assert "Deleted" not in body or "Deleted made-up" not in body
-    blob = " ".join(row["source_text"] for row in fees_for(owner_engine, file_id))
+    assert "Deleted made-up fee line" not in body
+    found = fees_for(owner_engine, file_id)
+    assert found
+    blob = " ".join(row["source_text"] for row in found)
+    assert "25" in blob
     assert "Deleted made-up fee line" not in blob
+    assert all(float(row["amount"]) != 99 for row in found if row["amount"] is not None)
 
 
 def test_tc_031_7_extraction_and_ocr_make_no_outside_calls(admin_client, app, owner_engine, monkeypatch):

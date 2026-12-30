@@ -15,10 +15,12 @@ def test_tc_027_14_zero_fees_still_shows_extracted(admin_client, app, owner_engi
     assert row["fee_count"] == 0
     page = admin_client.get(f"/files/{file_id}")
     assert b"Extracted" in page.data
-    assert b"0" in page.data
+    assert b"Fees found" in page.data
+    assert b"(0)" in page.data
+    assert fees_for(owner_engine, file_id) == []
 
 
-def test_tc_027_15_already_read_agreements_are_extracted_automatically(admin_client, app, owner_engine):
+def test_tc_027_15_already_read_agreements_are_extracted_automatically(admin_client, app, owner_engine, test_db, tmp_path):
     agree = store(admin_client, "already-agree.pdf", MadeUpFees.pdf_table())
     other = store(admin_client, "already-template.pdf", MadeUpFees.pdf_table())
     drain(app)
@@ -29,8 +31,13 @@ def test_tc_027_15_already_read_agreements_are_extracted_automatically(admin_cli
                              WHERE id=:id"""), {"id": agree})
         conn.execute(text("UPDATE fees SET replaced_at=now() WHERE source_file_id=:id"), {"id": agree})
         before = conn.execute(text("SELECT count(*) FROM stored_files")).scalar()
+    from conftest import build_app
+    started = build_app(test_db[0], "test", tmp_path / "extract-start", EXTRACT_EXISTING_ON_START=True)
+    try:
+        first = {"files_processed": file_row(owner_engine, agree)["processing_status"] == "Extracted"}
+    finally:
+        started.extensions["feebench_engine"].dispose()
     from feebench.processing import ExtractExisting
-    first = ExtractExisting.run(app)
     second = ExtractExisting.run(app)
     row = file_row(owner_engine, agree)
     assert row["processing_status"] == "Extracted"

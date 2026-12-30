@@ -92,6 +92,10 @@ class FeeBook:
             cells=parsed["source_cell_range"], source=parsed["source_text"], conf=parsed["confidence_label"],
             cstate=parsed["client_state"], t=now(), u=actor["id"], id=fee_id)
         FeeBook._save_tiers(conn, fee_id, parsed["tiers"])
+        label = None
+        if parsed["tiers"]:
+            label = "Tiers overlap" if FeeBook._stored_tiers_overlap(conn, fee_id) else None
+        run(conn, "UPDATE fees SET tier_label=:l WHERE id=:id", l=label, id=fee_id)
         audit.record(conn, action="fee.edit", object_type="fee", object_id=fee_id, actor=actor,
                      old={"amount_kind": row["amount_kind"], "state": row["state"]},
                      new={"amount_kind": parsed["amount_kind"], "state": row["state"]})
@@ -117,7 +121,7 @@ class FeeBook:
                 return Result(False, MSG_TYPE)
             if row["amount_kind"] in NEEDS_UNIT and not row["unit_basis_id"]:
                 return Result(False, MSG_UNIT)
-            if row.get("tier_label") == "Tiers overlap" or FeeBook._stored_tiers_overlap(conn, fee_id):
+            if FeeBook._stored_tiers_overlap(conn, fee_id):
                 return Result(False, MSG_OVERLAP)
         if row["state"] == state:
             return Result(True, "Saved")

@@ -109,13 +109,13 @@ def test_tc_027_7_reextraction_replaces_only_unedited_proposed_fees(admin_client
             (name_as_written, fee_type_id, amount_kind, amount, amount_text, unit_basis_id, source_file_id,
              source_text, as_read_snapshot, state, origin, staff_edited)
             VALUES ('Made-up approved fee', :t, 'Dollar amount', 11, '', :u, :f, 'approved',
-                    '{"state":"Proposed"}'::jsonb, 'Approved', 'staff', false) RETURNING id"""),
+                    '{"state":"Proposed"}'::jsonb, 'Approved', 'extracted', false) RETURNING id"""),
             {"t": type_id, "u": unit_id, "f": file_id}).scalar()
         rejected = conn.execute(text("""INSERT INTO fees
             (name_as_written, amount_kind, amount, amount_text, source_file_id, source_text,
              as_read_snapshot, state, origin, staff_edited)
             VALUES ('Made-up rejected fee', 'Dollar amount', 12, '', :f, 'rejected',
-                    '{"state":"Proposed"}'::jsonb, 'Rejected', 'staff', false) RETURNING id"""),
+                    '{"state":"Proposed"}'::jsonb, 'Rejected', 'extracted', false) RETURNING id"""),
             {"f": file_id}).scalar()
         edited = conn.execute(text("""INSERT INTO fees
             (name_as_written, amount_kind, amount, amount_text, source_file_id, source_text,

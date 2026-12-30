@@ -16,10 +16,15 @@ def test_tc_018_1_similar_text_flags_both_files(admin_client, app, owner_engine)
     first = store(admin_client, "alpha-agree.pdf", MadeUpFees.similar_text_pdf("Alpha copy"))
     drain(app)
     _client(admin_client, first, "Maple Test Co")
-    second = store(admin_client, "beta-agree.pdf", MadeUpFees.similar_text_pdf("Beta copy"))
+    second = store(admin_client, "beta-agree.pdf", MadeUpFees.similar_text_pdf("Beta copy", "ninetyfive"))
     drain(app)
     _client(admin_client, second, "Maple Test Co")
     from feebench.duplicates import NearDuplicates
+    from readhelp import pages
+    left = " ".join(row["body"] for row in pages(owner_engine, first))
+    right = " ".join(row["body"] for row in pages(owner_engine, second))
+    score = NearDuplicates.similarity(left, right)
+    assert 0.90 <= score < 1.0
     with app.extensions["feebench_engine"].begin() as conn:
         NearDuplicates.refresh_file(conn, second)
     page_a = admin_client.get(f"/files/{first}")
@@ -32,16 +37,27 @@ def test_tc_018_1_similar_text_flags_both_files(admin_client, app, owner_engine)
 
 def test_tc_018_2_similar_names_flag_before_text_is_read(admin_client, app, owner_engine):
     first = store(admin_client, "Test Agreement.docx", MadeUpFees.docx_table(title="First made-up agreement."))
+    _client(admin_client, first, "Maple Test Co")
     second = store(admin_client, "Test Agreement (1).docx", MadeUpFees.docx_table(title="Second made-up agreement."))
+    _client(admin_client, second, "Maple Test Co")
     page = admin_client.get("/library")
     assert b"Possible duplicate of" in page.data
     assert b"Test Agreement" in admin_client.get(f"/files/{first}").data
     assert b"Possible duplicate of" in admin_client.get(f"/files/{second}").data
 
 
+def test_no_client_near_copies_are_not_flagged(admin_client, app, owner_engine):
+    first = store(admin_client, "No Client Agreement.docx", MadeUpFees.docx_table(title="No client first."))
+    second = store(admin_client, "No Client Agreement (1).docx", MadeUpFees.docx_table(title="No client second."))
+    assert b"Possible duplicate of" not in admin_client.get(f"/files/{first}").data
+    assert b"Possible duplicate of" not in admin_client.get(f"/files/{second}").data
+
+
 def test_tc_018_3_not_a_duplicate_clears_both_flags(admin_client, app, owner_engine):
     first = store(admin_client, "Test Agreement.docx", MadeUpFees.docx_table(title="First made-up agreement."))
     second = store(admin_client, "Test Agreement (1).docx", MadeUpFees.docx_table(title="Second made-up agreement."))
+    _client(admin_client, first, "Maple Test Co")
+    _client(admin_client, second, "Maple Test Co")
     assert admin_client.post(f"/files/{second}/duplicate/not").status_code == 302
     assert b"Possible duplicate of" not in admin_client.get(f"/files/{first}").data
     assert b"Possible duplicate of" not in admin_client.get(f"/files/{second}").data
@@ -52,6 +68,8 @@ def test_tc_018_4_exclude_then_undo_counts_and_extracts(admin_client, app, owner
     first = store(admin_client, "Keep Agreement.pdf", MadeUpFees.pdf_table(title="Keep first"))
     second = store(admin_client, "Keep Agreement (1).pdf", MadeUpFees.pdf_table(title="Keep second"))
     drain(app)
+    _client(admin_client, first, "Maple Test Co")
+    _client(admin_client, second, "Maple Test Co")
     admin_client.post(f"/files/{second}/duplicate/exclude")
     admin_client.post(f"/files/{second}/classification", data={"classification": "agreement"})
     page = admin_client.get(f"/files/{second}")
@@ -68,17 +86,30 @@ def test_tc_018_4_exclude_then_undo_counts_and_extracts(admin_client, app, owner
 
 def test_tc_018_5_below_threshold_and_different_names_are_not_flagged(admin_client, app, owner_engine):
     first = store(admin_client, "north-file.pdf", MadeUpFees.similar_text_pdf("North"))
-    second = store(admin_client, "south-file.pdf", MadeUpFees.different_text_pdf())
+    second = store(admin_client, "south-file.pdf", MadeUpFees.similar_text_pdf("South", "sixty"))
     drain(app)
+    _client(admin_client, first, "Maple Test Co")
+    _client(admin_client, second, "Maple Test Co")
+    from feebench.duplicates import NearDuplicates
+    from readhelp import pages
+    left = " ".join(row["body"] for row in pages(owner_engine, first))
+    right = " ".join(row["body"] for row in pages(owner_engine, second))
+    score = NearDuplicates.similarity(left, right)
+    assert 0.45 <= score <= 0.75
     assert b"Possible duplicate of" not in admin_client.get(f"/files/{first}").data
     assert b"Possible duplicate of" not in admin_client.get(f"/files/{second}").data
 
 
 def test_tc_018_6_reviewer_and_admin_can_resolve_flags(admin_client, reviewer_client, app):
-    store(admin_client, "Role Agreement.docx", MadeUpFees.docx_table(title="Role first."))
+    first = store(admin_client, "Role Agreement.docx", MadeUpFees.docx_table(title="Role first."))
     second = store(admin_client, "Role Agreement (1).docx", MadeUpFees.docx_table(title="Role second."))
+    _client(admin_client, first, "Maple Test Co")
+    _client(admin_client, second, "Maple Test Co")
     assert reviewer_client.post(f"/files/{second}/duplicate/not").status_code == 302
     third = store(admin_client, "Role Agreement - Copy.docx", MadeUpFees.docx_table(title="Role third."))
+    fourth = store(admin_client, "Role Copy Base.docx", MadeUpFees.docx_table(title="Role fourth."))
+    _client(admin_client, third, "Maple Test Co")
+    _client(admin_client, fourth, "Maple Test Co")
     assert admin_client.post(f"/files/{third}/duplicate/exclude").status_code == 302
 
 
@@ -97,9 +128,11 @@ def test_tc_018_7_different_clients_are_never_flagged(admin_client, app, owner_e
 
 
 def test_tc_018_8_exclusion_stays_after_classification_change(admin_client, app, owner_engine):
-    store(admin_client, "Stay Agreement.pdf", MadeUpFees.pdf_table(title="Stay first"))
+    first = store(admin_client, "Stay Agreement.pdf", MadeUpFees.pdf_table(title="Stay first"))
     second = store(admin_client, "Stay Agreement (1).pdf", MadeUpFees.pdf_table(title="Stay second"))
     drain(app)
+    _client(admin_client, first, "Maple Test Co")
+    _client(admin_client, second, "Maple Test Co")
     admin_client.post(f"/files/{second}/duplicate/exclude")
     admin_client.post(f"/files/{second}/classification", data={"classification": "template"})
     page = admin_client.get(f"/files/{second}")
@@ -108,7 +141,11 @@ def test_tc_018_8_exclusion_stays_after_classification_change(admin_client, app,
 
 
 def test_tc_018_9_excluded_file_keeps_existing_proposed_fees(admin_client, app, owner_engine):
-    file_id = extract_agreement(admin_client, app, "fees-then-exclude.pdf", MadeUpFees.pdf_table())
+    keeper = store(admin_client, "fees-then-exclude.pdf", MadeUpFees.pdf_table())
+    file_id = extract_agreement(admin_client, app, "fees-then-exclude (1).pdf", MadeUpFees.pdf_table())
+    drain(app)
+    _client(admin_client, keeper, "Maple Test Co")
+    _client(admin_client, file_id, "Maple Test Co")
     before = fees_for(owner_engine, file_id)
     assert before
     admin_client.post(f"/files/{file_id}/duplicate/exclude")

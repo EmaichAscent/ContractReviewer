@@ -494,7 +494,7 @@ class LibraryFiles:
                      old={"client_id": row["client_id"], "name": previous["name"] if previous else ""},
                      new={"client_id": client["id"], "name": client["name"]})
         from .duplicates import NearDuplicates
-        NearDuplicates.refresh_file(conn, file_id)
+        NearDuplicates.refresh_with_attachments(conn, file_id)
         return Result(True, "Saved")
 
     @staticmethod
@@ -606,6 +606,8 @@ class LibraryFiles:
         audit.record(conn, action="file.attach", object_type="file", object_id=file_id, actor=actor,
                      old={"attached_to": None, "role": ""},
                      new={"attached_to": parent_id, "role": PackageRole.label(role), "agreement": parent["original_name"]})
+        from .duplicates import NearDuplicates
+        NearDuplicates.refresh_file(conn, file_id)
         return Result(True, "Saved")
 
     @staticmethod
@@ -628,6 +630,8 @@ class LibraryFiles:
         audit.record(conn, action="file.detach", object_type="file", object_id=file_id, actor=actor,
                      old={"attached_to": child["attached_to"], "role": PackageRole.label(child["package_role"])},
                      new={"attached_to": None, "role": ""})
+        from .duplicates import NearDuplicates
+        NearDuplicates.refresh_file(conn, file_id)
         return Result(True, "Saved")
 
     @staticmethod

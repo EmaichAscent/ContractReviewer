@@ -40,7 +40,13 @@ ISO_DATE = re.compile(r"\b(\d{4})-(\d{2})-(\d{2})\b")
 NUM_DATE = re.compile(r"\b(\d{1,2})/(\d{1,2})/(\d{4})\b")
 EFFECTIVE = re.compile(r"effective(?:\s+as\s+of)?", re.IGNORECASE)
 SIGNING = re.compile(r"\b(signed|signing|executed)\b", re.IGNORECASE)
-SIGNATURE = re.compile(r"\b(signature|signed by|in witness whereof|/s/)\b", re.IGNORECASE)
+SIGNATURE = re.compile(r"\b(signature|signed by|in witness whereof|/s/)\b|_{5,}", re.IGNORECASE)
+DAY_MONTH = re.compile(
+    r"\b(\d{1,2})(?:st|nd|rd|th)?\s+day\s+of\s+"
+    r"(January|February|March|April|May|June|July|August|September|October|November|December)"
+    r",?\s+(\d{4})\b",
+    re.IGNORECASE,
+)
 ADDRESS = re.compile(r"\b[A-Z][a-z]+,\s*[A-Z]{2}\s+\d{5}\b")
 
 
@@ -49,12 +55,17 @@ class ClassificationSuggest:
     def suggest(filename: str | None, first_page: str | None) -> tuple[str | None, str]:
         name = (filename or "").casefold()
         for word, slug in NAME_WORDS:
-            if re.search(rf"\b{re.escape(word)}\b", name) or word in name:
+            if re.search(rf"\b{re.escape(word)}\b", name):
                 label = Classification.label(slug)
                 return slug, f"Suggested: {label}. File name contains '{word}'"
         page = first_page or ""
         if re.search(r"management agreement", page, re.IGNORECASE) and SIGNATURE.search(page):
             return "agreement", "Suggested: Agreement. First page contains 'Management Agreement' and a signature block"
+        folded_page = page.casefold()
+        for word, slug in NAME_WORDS:
+            if re.search(rf"\b{re.escape(word)}\b", folded_page):
+                label = Classification.label(slug)
+                return slug, f"Suggested: {label}. First page contains '{word}'"
         return None, "No suggestion"
 
     @staticmethod
@@ -65,14 +76,14 @@ class ClassificationSuggest:
                       WHERE id=:id""", s=slug, r=reason, id=file_id)
 
     @staticmethod
-    def accept(conn, file_id: int, actor: dict) -> Result:
+    def accept(conn, file_id: int, actor: dict, confirm: str | None = None) -> Result:
         row = one(conn, "SELECT * FROM stored_files WHERE id=:id FOR UPDATE", id=file_id)
         if row is None:
             return Result(False, "File not found", 404)
         slug = row.get("suggested_classification")
         if not slug:
             return Result(False, "No suggestion")
-        result = LibraryFiles.classify(conn, [file_id], slug, "yes", actor)
+        result = LibraryFiles.classify(conn, [file_id], slug, confirm, actor)
         if result.ok:
             audit.record(conn, action="file.suggest_classify_accept", object_type="file",
                          object_id=file_id, actor=actor,
@@ -87,8 +98,18 @@ class DateSuggest:
         seen = set()
         for page in pages:
             body = page.get("body") or ""
-            if PLACEHOLDER.search(body) and not WORD_DATE.search(body) and not ISO_DATE.search(body):
-                continue
+            if PLACEHOLDER.search(body) and not (
+                    WORD_DATE.search(body) or ISO_DATE.search(body) or NUM_DATE.search(body) or DAY_MONTH.search(body)):
+                # A signature underline alone does not hide a real date elsewhere on the page.
+                if not (WORD_DATE.search(body) or NUM_DATE.search(body) or DAY_MONTH.search(body)):
+                    pass
+            for match in DAY_MONTH.finditer(body):
+                month = MONTHS.get(match.group(2).casefold())
+                item = DateSuggest._item(int(match.group(3)), month, int(match.group(1)),
+                                         page.get("page_number") or 1, match.group(0), body)
+                if item and item["iso"] not in seen:
+                    seen.add(item["iso"])
+                    found.append(item)
             for match in WORD_DATE.finditer(body):
                 item = DateSuggest._from_word(match, page.get("page_number") or 1, body)
                 if item and item["iso"] not in seen:
