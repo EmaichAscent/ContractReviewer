@@ -76,12 +76,15 @@ HANDWRITTEN_WORDS = {
 }
 
 
-def _one_a_counts(name):
-    import json
+def _one_a_pages(pdf_bytes, name):
+    """Read the same bytes with the vendored Release 1A reader."""
+    import tempfile
     from pathlib import Path
-    data = json.loads((Path(__file__).resolve().parent / "one_a_printed_words.json").read_text())
-    assert data["commit"].startswith("31e98e2")
-    return data["pages"][name]
+    from one_a.reading import DocumentReader as OneAReader
+
+    path = Path(tempfile.mkdtemp()) / name
+    path.write_bytes(pdf_bytes)
+    return OneAReader.read(path, name).pages
 
 
 def _word_counts(text):
@@ -119,20 +122,21 @@ def test_tc_fu_031_6_5_printed_words_are_kept(admin_client, app, owner_engine):
         drain(app)
         saved_pages = pages(owner_engine, file_id)
         assert saved_pages, name
-        old_pages = _one_a_counts(name)
+        old_pages = _one_a_pages(pdf, name)
         for index, page in enumerate(saved_pages):
             body = page["body"]
-            old_counts = old_pages[index] if index < len(old_pages) else {}
+            old_body = old_pages[index].body if index < len(old_pages) else ""
+            old_counts = _word_counts(old_body)
             new_counts = _word_counts(body)
             skip = HANDWRITTEN_WORDS.get(name, set())
             missing = {}
             for word, count in old_counts.items():
                 bare = word.strip(".,;:()")
-                if bare in skip or word in skip:
+                if name in handwritten and (bare in skip or word in skip):
                     continue
                 if new_counts[word] < count:
                     missing[word] = count - new_counts[word]
-            assert not missing, (name, page["page_number"], missing, body)
+            assert not missing, (name, page["page_number"], missing, body, old_body)
             if name == "ffx_amounts.pdf":
                 for label in ("Postage", "Copies", "Notices", "Scans"):
                     assert label in body, (name, label, body)

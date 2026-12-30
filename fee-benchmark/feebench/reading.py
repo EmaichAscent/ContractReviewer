@@ -728,8 +728,18 @@ class OcrEngine:
         confidence = (sum(confs) / len(confs)) if confs else 0.0
         raw = " ".join(token for token, _score, _line, _box in words)
         drop_lines = OcrEngine._handwritten_lines(upright, lines)
+        handwriting_signal = (
+            bool(drop_lines)
+            or OcrEngine._margin_note(upright, lines)
+            or OcrEngine._margin_ink(upright, lines)
+            or OcrEngine._right_margin_close(upright, lines)
+            or OcrEngine._short_weak_line(lines)
+            or OcrEngine._degraded_lines(lines)
+        )
         margin_drop = set()
-        if confidence >= 80:
+        # Hold back a token only on a page that already looks handwritten.
+        # A clean printed page keeps every token.
+        if confidence >= 80 and handwriting_signal:
             margin_drop = OcrEngine._right_margin_tokens(upright, lines, words)
         if drop_lines or margin_drop:
             kept = []
@@ -750,14 +760,6 @@ class OcrEngine:
         low_quality = (
             bool(drop_lines)
             or confidence < 70
-            or OcrEngine._margin_note(upright, lines)
-            or OcrEngine._margin_ink(upright, lines)
-            or OcrEngine._right_margin_close(upright, lines)
-            or OcrEngine._short_weak_line(lines)
-            or OcrEngine._degraded_lines(lines)
-        )
-        handwriting_signal = (
-            bool(drop_lines)
             or OcrEngine._margin_note(upright, lines)
             or OcrEngine._margin_ink(upright, lines)
             or OcrEngine._right_margin_close(upright, lines)
@@ -1053,8 +1055,8 @@ class OcrEngine:
                     continue
                 taller = bool(printed_height and box[3] >= printed_height * 1.25)
                 weak = score < 80 and letters >= 2
-                # Positive handwriting evidence: a weak multi-letter score, or a
-                # stroke taller than the printed body, sitting past the text column.
+                # This drop runs only on a handwriting page. A weak score or a
+                # stroke taller than the printed body is the evidence.
                 if weak or taller:
                     drop.add(index)
         return drop
@@ -1072,6 +1074,14 @@ class OcrEngine:
             "monthly", "annually", "yearly", "hourly", "included", "cost", "at",
             "per", "page", "letter", "month", "year", "hour", "notice", "each",
         }
+
+    @staticmethod
+    def _repeated_right_column(lines, left: int) -> bool:
+        hits = 0
+        for items in lines.values():
+            if any(abs(box[0] - left) <= 30 and score >= 85 for _token, score, box in items):
+                hits += 1
+        return hits >= 2
 
     @staticmethod
     def _right_margin_close(image, lines) -> bool:
@@ -1097,6 +1107,9 @@ class OcrEngine:
                 if gap > 40 and right_token[2][0] > width * 0.55 and letters >= 4:
                     tail_tokens = [item[0] for item in ordered[index + 1:]]
                     if all(OcrEngine._printed_column_token(token) or OcrEngine._printed_amount(token) for token in tail_tokens):
+                        continue
+                    # A repeated column of confident printed words is not handwriting.
+                    if right_token[1] >= 85 and OcrEngine._repeated_right_column(lines, right_token[2][0]):
                         continue
                     return True
             if len(items) >= 4 and scores and sorted(scores)[len(scores) // 2] >= 80:

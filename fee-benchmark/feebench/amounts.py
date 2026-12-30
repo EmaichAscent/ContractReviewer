@@ -67,6 +67,7 @@ class AmountRules:
         ("hourly", "Per hour"),
         ("per month", "Per month"),
         ("/month", "Per month"),
+        ("each month", "Per month"),
         ("monthly", "Per month"),
         ("per year", "Per year"),
         ("/year", "Per year"),

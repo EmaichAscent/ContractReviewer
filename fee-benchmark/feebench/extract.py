@@ -211,7 +211,11 @@ class FeeFinder:
             # repeated across cells. A real header has separate column words.
             if len(header_cells) < 2 or len({value.casefold() for value in header_cells}) < 2:
                 continue
-            if not any(len(value) <= 24 for value in header_cells):
+            labels = [value.casefold().strip() for value in header_cells]
+            column_words = {"fee", "fees", "amount", "rate", "price", "cost", "unit", "basis",
+                            "billing", "service", "description", "item", "name", "fee name", "notes"}
+            # A title such as "Fee schedule | January" is not a column header.
+            if sum(label in column_words for label in labels) < 2:
                 continue
             if HEADER_FEE.search(joined) and (HEADER_AMOUNT.search(joined) or HEADER_UNIT.search(joined)):
                 if not FeeFinder._rows_look_like_fees(grid, index):
@@ -336,12 +340,11 @@ class FeeFinder:
             if not partial:
                 flush()
                 continue
-            heading = FeeFinder._tier_heading_from_grid(cleaned)
-            page_heading = FeeFinder._heading_on_page(pages, page)
+            heading = FeeFinder._tier_heading_from_grid(cleaned) or FeeFinder._heading_before_grid(pages, cleaned)
+            page_heading = heading or FeeFinder._heading_on_page(pages, page)
             condition = FeeFinder._tier_condition_from_grid(cleaned)
-            new_heading = bool(heading) or (
-                bool(page_heading) and pending is not None and page_heading != pending[3]
-            )
+            # The same heading repeated on a continuation page is not a new fee.
+            new_heading = pending is not None and bool(page_heading) and page_heading != pending[3]
             continues = (
                 pending is not None
                 and not sheet
@@ -470,6 +473,32 @@ class FeeFinder:
         return tiers
 
     @staticmethod
+    def _heading_before_grid(pages, grid) -> str:
+        """Use the heading that sits just above this table's first tier row."""
+        needle = ""
+        for row in grid:
+            joined = " ".join(str(cell).strip() for cell in row if str(cell).strip())
+            if TIER_RANGE.search(joined):
+                needle = joined.split()[0]
+                break
+        if not needle:
+            return ""
+        for page in pages:
+            lines = [line.strip() for line in (page.get("body") or "").splitlines() if line.strip()]
+            for index, line in enumerate(lines):
+                if needle not in line or not TIER_RANGE.search(line):
+                    continue
+                for previous in reversed(lines[:index]):
+                    if TIER_RANGE.search(previous) or TIER_RATE.search(previous):
+                        return ""
+                    if re.fullmatch(r"(range|rate|project cost|fee|amount|unit)(\s+(range|rate|project cost|fee|amount|unit))*", previous, re.IGNORECASE):
+                        continue
+                    if len(previous) < 80 and not AmountRules.DOLLAR.search(previous):
+                        return previous
+                return ""
+        return ""
+
+    @staticmethod
     def _heading_on_page(pages, page_number) -> str:
         page = next((row for row in pages if row.get("page_number") == page_number), None)
         if page is None:
@@ -585,7 +614,7 @@ class FeeFinder:
             next_has_amount = bool(AmountRules.DOLLAR.search(line) or AmountRules.PERCENT.search(line)
                                    or re.search(r"\b(at cost|included|no charge)\b", line, re.IGNORECASE))
             current_has_amount = bool(AmountRules.DOLLAR.search(current) or AmountRules.PERCENT.search(current))
-            continuation = bool(re.match(r"^(per|plus|of|and|under|for|payable)\b", line, re.IGNORECASE))
+            continuation = bool(re.match(r"^(per|plus|of|and|under|for|payable|each)\b", line, re.IGNORECASE))
             starts_with_amount = bool(re.match(r"^\$", line))
             # A sentence that wraps before its amount stays one sentence.
             # Two lines that each carry an amount stay separate fees.
@@ -782,6 +811,8 @@ class FeeFinder:
                 text = " ".join(chunk.split())
                 if not text or TIER_LINE.search(text):
                     continue
+                if TIER_RANGE.search(text) and TIER_RATE.search(text):
+                    continue
                 if not FEE_WORDS.search(text):
                     continue
                 parsed = AmountRules.parse(text)
@@ -864,7 +895,8 @@ class FeeFinder:
                     not item.source_sheet or not other.source_sheet
                     or item.source_sheet == other.source_sheet
                 )
-                if same_page and same_sheet:
+                same_tiers = (item.tiers or []) == (other.tiers or [])
+                if same_page and same_sheet and same_tiers:
                     repeat = True
                     break
             if not repeat:

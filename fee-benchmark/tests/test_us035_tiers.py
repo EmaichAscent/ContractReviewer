@@ -60,6 +60,68 @@ def test_continued_tier_table_split_two_and_one(admin_client, app, owner_engine)
     assert len(fees_for(owner_engine, file_id)) == 1
 
 
+def _word_tier_tables(count: int) -> bytes:
+    import io
+    from docx import Document
+
+    doc = Document()
+    tables = [
+        ("Capital project coordination", [("$1,000 to $2,000", "10%"), ("$2,000 and over", "8%")]),
+        ("Late collection coordination", [("$500 to $900", "7%"), ("$900 and over", "4%")]),
+        ("Reserve transfer coordination", [("$100 to $400", "3%"), ("$400 and over", "2%")]),
+    ]
+    for head, rows in tables[:count]:
+        doc.add_paragraph(head)
+        grid = [("Range", "Rate")] + rows
+        table = doc.add_table(rows=len(grid), cols=2)
+        for row_index, row in enumerate(grid):
+            for col, value in enumerate(row):
+                table.cell(row_index, col).text = value
+    buf = io.BytesIO()
+    doc.save(buf)
+    return buf.getvalue()
+
+
+def test_tier_table_split_one_row_per_page_stays_one_fee(admin_client, app, owner_engine):
+    import io
+    from reportlab.pdfgen import canvas
+    from reportlab.lib.pagesizes import letter
+
+    buf = io.BytesIO()
+    pdf = canvas.Canvas(buf, pagesize=letter)
+    rows = [
+        [("$1,000 to $2,000", "10%")],
+        [("$2,000 to $5,000", "8%")],
+        [("$5,000 and over", "5%")],
+    ]
+    for row in rows:
+        pdf.drawString(72, 740, "Capital project coordination")
+        MadeUpFees._draw_table(pdf, 72, 700, [("Range", "Rate")] + row)
+        pdf.showPage()
+    pdf.save()
+    file_id = extract_agreement(admin_client, app, "tiers-1-1-1.pdf", buf.getvalue())
+    assert len(fees_for(owner_engine, file_id)) == 1
+    fee = _tier_fee(owner_engine, file_id)
+    assert fee is not None
+    assert len(fee["tiers"]) == 3
+
+
+def test_two_separate_word_tier_tables_stay_separate(admin_client, app, owner_engine):
+    file_id = extract_agreement(admin_client, app, "two-word-tiers.docx", _word_tier_tables(2))
+    found = fees_for(owner_engine, file_id)
+    assert len(found) == 2
+    names = " ".join(row["name_as_written"] for row in found).casefold()
+    assert "capital project" in names and "late collection" in names
+
+
+def test_three_separate_word_tier_tables_stay_separate(admin_client, app, owner_engine):
+    file_id = extract_agreement(admin_client, app, "three-word-tiers.docx", _word_tier_tables(3))
+    found = fees_for(owner_engine, file_id)
+    assert len(found) == 3
+    names = " ".join(row["name_as_written"] for row in found).casefold()
+    assert "reserve transfer" in names
+
+
 def test_late_collection_tier_does_not_assume_project_percent(admin_client, app, owner_engine):
     file_id = extract_agreement(admin_client, app, "late-tiers.pdf", MadeUpFees.pdf_tiers([
         "$1,000 to $2,000: 10%",
