@@ -122,6 +122,107 @@ def test_three_separate_word_tier_tables_stay_separate(admin_client, app, owner_
     assert "reserve transfer" in names
 
 
+def _continued_tier_pdf(heading, last_range, condition):
+    import io
+    from reportlab.lib.pagesizes import letter
+    from reportlab.pdfgen import canvas
+
+    buf = io.BytesIO()
+    pdf = canvas.Canvas(buf, pagesize=letter)
+    pdf.drawString(72, 740, heading)
+    MadeUpFees._draw_table(pdf, 72, 700, [
+        ("Range", "Rate"), ("$200 to $600", "6%"), ("$600 to $900", "4%"),
+    ])
+    pdf.showPage()
+    pdf.drawString(72, 740, heading)
+    MadeUpFees._draw_table(pdf, 72, 700, [
+        ("Range", "Rate"), (last_range, "2%"), (condition, ""),
+    ])
+    pdf.save()
+    return buf.getvalue()
+
+
+def _continued_tier_docx(heading, last_range, condition):
+    import io
+    from docx import Document
+
+    doc = Document()
+    doc.add_paragraph(heading)
+    first = [("Range", "Rate"), ("$200 to $600", "6%"), ("$600 to $900", "4%")]
+    table = doc.add_table(rows=len(first), cols=2)
+    for row_index, row in enumerate(first):
+        for col, value in enumerate(row):
+            table.cell(row_index, col).text = value
+    doc.add_page_break()
+    doc.add_paragraph(heading)
+    second = [("Range", "Rate"), (last_range, "2%"), (condition, "")]
+    table = doc.add_table(rows=len(second), cols=2)
+    for row_index, row in enumerate(second):
+        for col, value in enumerate(row):
+            table.cell(row_index, col).text = value
+    buf = io.BytesIO()
+    doc.save(buf)
+    return buf.getvalue()
+
+
+def _assert_continued_tier(owner_engine, file_id, heading, condition):
+    found = fees_for(owner_engine, file_id)
+    assert len(found) == 1
+    fee = _tier_fee(owner_engine, file_id)
+    assert fee is not None
+    assert len(fee["tiers"]) == 3
+    assert fee["name_as_written"] == heading
+    assert condition in (fee["notes"] or "")
+
+
+def test_continued_tier_keeps_last_row_and_condition_pdf(admin_client, app, owner_engine):
+    cases = [
+        ("Pool key replacement", "$900 and over", "Waived unless the owner approves"),
+        ("Pool key replacement", "$950 and over", "Waived unless the owner approves"),
+        ("Gate remote replacement", "$900 and over", "Reduced if the architect agrees"),
+    ]
+    for index, (heading, last_range, condition) in enumerate(cases):
+        file_id = extract_agreement(
+            admin_client, app, f"continued-tier-{index}.pdf",
+            _continued_tier_pdf(heading, last_range, condition))
+        _assert_continued_tier(owner_engine, file_id, heading, condition)
+
+
+def test_continued_tier_keeps_last_row_and_condition_word(admin_client, app, owner_engine):
+    cases = [
+        ("Pool key replacement", "$900 and over", "Waived unless the owner approves"),
+        ("Lobby fob replacement", "$950 and over", "Waived when the board agrees"),
+    ]
+    for index, (heading, last_range, condition) in enumerate(cases):
+        file_id = extract_agreement(
+            admin_client, app, f"continued-tier-{index}.docx",
+            _continued_tier_docx(heading, last_range, condition))
+        _assert_continued_tier(owner_engine, file_id, heading, condition)
+
+
+def test_single_tier_table_is_not_named_by_its_condition(admin_client, app, owner_engine):
+    import io
+    from docx import Document
+
+    doc = Document()
+    doc.add_paragraph("Pool key replacement")
+    grid = [
+        ("Range", "Rate"), ("$200 to $600", "6%"), ("$600 to $900", "4%"),
+        ("$900 and over", "2%"), ("Waived unless the owner approves", ""),
+    ]
+    table = doc.add_table(rows=len(grid), cols=2)
+    for row_index, row in enumerate(grid):
+        for col, value in enumerate(row):
+            table.cell(row_index, col).text = value
+    buf = io.BytesIO()
+    doc.save(buf)
+    file_id = extract_agreement(admin_client, app, "condition-name.docx", buf.getvalue())
+    fee = _tier_fee(owner_engine, file_id)
+    assert fee is not None
+    assert fee["name_as_written"] == "Pool key replacement"
+    assert "Waived unless the owner approves" in (fee["notes"] or "")
+
+
 def test_late_collection_tier_does_not_assume_project_percent(admin_client, app, owner_engine):
     file_id = extract_agreement(admin_client, app, "late-tiers.pdf", MadeUpFees.pdf_tiers([
         "$1,000 to $2,000: 10%",

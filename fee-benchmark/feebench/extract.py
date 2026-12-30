@@ -342,28 +342,48 @@ class FeeFinder:
                 continue
             heading = FeeFinder._tier_heading_from_grid(cleaned) or FeeFinder._heading_before_grid(pages, cleaned)
             page_heading = heading or FeeFinder._heading_on_page(pages, page)
-            condition = FeeFinder._tier_condition_from_grid(cleaned)
+            condition = FeeFinder._tier_condition_from_grid(cleaned) or FeeFinder._tier_condition_on_page(pages, cleaned)
             # The same heading repeated on a continuation page is not a new fee.
             new_heading = pending is not None and bool(page_heading) and page_heading != pending[3]
+            next_page = (
+                pending is not None
+                and pending[1] is not None
+                and page is not None
+                and page == pending[1] + 1
+            )
+            # Word tables often have no page number. A continued range still belongs
+            # to the fee above it when the heading did not change.
+            word_continue = pending is not None and page is None and pending[1] is None
             continues = (
                 pending is not None
                 and not sheet
                 and not pending[2]
                 and not new_heading
-                and pending[1] is not None
-                and page is not None
-                and page == pending[1] + 1
+                and (next_page or word_continue)
                 and FeeFinder._ranges_continue(pending[0], partial)
             )
             if continues:
                 pending[0].extend(partial)
-                pending[4].append(page)
+                if page and page not in pending[4]:
+                    pending[4].append(page)
                 if condition and not pending[5]:
                     pending[5] = condition
-                pending[1] = page
+                if page is not None:
+                    pending[1] = page
+                continue
+            # A one-row remainder still belongs to the fee it continues.
+            if (
+                pending is not None
+                and len(partial) == 1
+                and not new_heading
+                and FeeFinder._ranges_continue(pending[0], partial)
+            ):
+                pending[0].extend(partial)
+                if condition and not pending[5]:
+                    pending[5] = condition
                 continue
             flush()
-            pending = [partial, page, sheet, heading or FeeFinder._heading_on_page(pages, page), [page] if page else [], condition]
+            pending = [partial, page, sheet, page_heading, [page] if page else [], condition]
         flush()
         return found
 
@@ -388,6 +408,29 @@ class FeeFinder:
                 continue
             if seen_tier and CONDITION.search(joined):
                 return joined
+        return ""
+
+    @staticmethod
+    def _tier_condition_on_page(pages, grid) -> str:
+        needle = ""
+        for row in grid:
+            joined = " ".join(str(cell).strip() for cell in row if str(cell).strip())
+            if TIER_RANGE.search(joined):
+                needle = joined.split()[0]
+                break
+        if not needle:
+            return ""
+        for page in pages:
+            lines = [line.strip() for line in (page.get("body") or "").splitlines() if line.strip()]
+            for index, line in enumerate(lines):
+                if needle not in line or not TIER_RANGE.search(line):
+                    continue
+                for later in lines[index + 1:]:
+                    if TIER_RANGE.search(later):
+                        break
+                    if CONDITION.search(later):
+                        return later
+                return ""
         return ""
 
     @staticmethod
@@ -493,6 +536,8 @@ class FeeFinder:
                         return ""
                     if re.fullmatch(r"(range|rate|project cost|fee|amount|unit)(\s+(range|rate|project cost|fee|amount|unit))*", previous, re.IGNORECASE):
                         continue
+                    if CONDITION.search(previous):
+                        continue
                     if len(previous) < 80 and not AmountRules.DOLLAR.search(previous):
                         return previous
                 return ""
@@ -519,7 +564,9 @@ class FeeFinder:
         for row in grid:
             values = [str(cell).strip() for cell in row if str(cell).strip()]
             joined = " ".join(values)
-            if not values or TIER_RANGE.search(joined):
+            if not values or TIER_RANGE.search(joined) or CONDITION.search(joined):
+                continue
+            if re.fullmatch(r"(range|rate|project cost|fee|amount|unit)(\s+(range|rate|project cost|fee|amount|unit))*", joined, re.IGNORECASE):
                 continue
             if len(values) == 1 and len(joined) < 80:
                 return joined
@@ -647,7 +694,7 @@ class FeeFinder:
             return False
         if folded in ("fee amount unit", "fee amount", "service fee unit", "service unit fee"):
             return False
-        if re.fullmatch(r"(service|unit|fee|fees|amount|rate|basis|description|notes|cost|charges|pricing)(\s+(service|unit|fee|fees|amount|rate|basis|description|notes|cost|charges|pricing))*", folded):
+        if re.fullmatch(r"(service|unit|fee|fees|amount|rate|basis|description|notes|cost|charges|pricing|range|project)(\s+(service|unit|fee|fees|amount|rate|basis|description|notes|cost|charges|pricing|range|project))*", folded):
             return False
         if folded in ("annual charges", "contract pricing", "service fee notes", "service cost"):
             return False
@@ -665,7 +712,7 @@ class FeeFinder:
         # does not rewrite an earlier fee. This pass only fills a missing note
         # from the nearest preceding short heading on the same page.
         for item in found:
-            if item.notes or not item.from_table:
+            if item.notes or not item.from_table or item.tiers:
                 continue
             page = next((row for row in pages if row["page_number"] == item.source_page), None)
             if page is None:
