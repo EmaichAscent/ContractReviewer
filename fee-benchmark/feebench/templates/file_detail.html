@@ -24,6 +24,9 @@
     <dt>Older-than-5-years flag</dt><dd class="age">{{ item.age_label }}</dd>
     <dt>Status</dt><dd class="status">{{ item.status }}</dd>
     <dt>Processing</dt><dd class="processing">{{ item.processing_label }}</dd>
+    {% if item.excluded_label %}<dt>Duplicate</dt><dd class="excluded">{{ item.excluded_label }}</dd>{% endif %}
+    {% if item.suggestion_reason %}<dt>Classification suggestion</dt><dd class="suggestion">{{ item.suggestion_reason }}</dd>{% endif %}
+    {% if date_labels %}<dt>Date suggestion</dt><dd class="date-suggestion">{% for label in date_labels %}<div>{{ label }}{% if item.suggested_dates %} — {{ item.suggested_dates[loop.index0].matched }}{% endif %}</div>{% endfor %}</dd>{% endif %}
     {% if item.contains_tracked_changes %}<dt>Tracked changes</dt><dd>Contains tracked changes</dd>{% endif %}
     <dt>Package</dt>
     <dd class="package">
@@ -44,6 +47,9 @@
   {% if item.show_text %}
   <p><a href="{{ url_for('reading.file_text', file_id=item.id) }}">Open saved text</a></p>
   {% endif %}
+  {% if item.processing_status == 'Extracted' %}
+  <p><a href="{{ url_for('extract_views.file_fees', file_id=item.id) }}">Fees found</a> ({{ item.fee_count }})</p>
+  {% endif %}
   {% if item.show_retry %}
   <form method="post" action="{{ url_for('reading.retry_file', file_id=item.id) }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -60,6 +66,83 @@
     <li><a href="{{ url_for('library.detail', file_id=child.id) }}">{{ child.original_name }}</a> <span class="role">{{ child.role_label }}</span></li>
     {% endfor %}
   </ul>
+</section>
+{% endif %}
+
+{% if flags %}
+<section class="card">
+  <h2>Possible duplicate</h2>
+  {% for flag in flags %}
+  <p>Possible duplicate of <a href="{{ url_for('library.detail', file_id=flag.other_file_id) }}">{{ flag.other_name }}</a></p>
+  {% endfor %}
+  <form method="post" action="{{ url_for('extract_views.not_duplicate', file_id=item.id) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <button type="submit">Not a duplicate</button>
+  </form>
+  <form method="post" action="{{ url_for('extract_views.exclude_duplicate', file_id=item.id) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <button type="submit">Duplicate: exclude this file</button>
+  </form>
+</section>
+{% endif %}
+
+{% if item.duplicate_excluded %}
+<section class="card">
+  <h2>Excluded as duplicate</h2>
+  <form method="post" action="{{ url_for('extract_views.undo_duplicate', file_id=item.id) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <button type="submit">Undo</button>
+  </form>
+</section>
+{% endif %}
+
+{% if item.suggested_classification and item.classification != item.suggested_classification %}
+<section class="card">
+  <h2>Classification suggestion</h2>
+  <p>{{ item.suggestion_reason }}</p>
+  <form method="post" action="{{ url_for('extract_views.accept_classification', file_id=item.id) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <button type="submit">Accept</button>
+  </form>
+</section>
+{% endif %}
+
+{% if date_labels and not item.date_suggestion_ignored %}
+<section class="card">
+  <h2>Contract date suggestion</h2>
+  {% for label in date_labels %}
+  <p>{{ label }}{% if item.suggested_dates %} — {{ item.suggested_dates[loop.index0].matched }}{% endif %}</p>
+  <form method="post" action="{{ url_for('extract_views.accept_date', file_id=item.id) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="iso" value="{{ item.suggested_dates[loop.index0].iso }}">
+    <button type="submit">Accept</button>
+  </form>
+  {% endfor %}
+  <form method="post" action="{{ url_for('extract_views.ignore_date', file_id=item.id) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <button type="submit">Ignore</button>
+  </form>
+</section>
+{% endif %}
+
+{% if fees %}
+<section class="card">
+  <h2>Fees found</h2>
+  <p>Read-only list. Nothing on this list can be edited here.</p>
+  <table>
+    <thead><tr><th>Name as written</th><th>Amount</th><th>Billing method</th><th>Page</th><th>Matched fee type</th></tr></thead>
+    <tbody>
+    {% for fee in fees %}
+      <tr>
+        <td>{{ fee.name_as_written }}</td>
+        <td>{% if fee.amount is not none %}{{ fee.amount }}{% else %}{{ fee.amount_text or fee.amount_kind }}{% endif %}</td>
+        <td>{{ fee.unit_basis_name or '' }}{% if fee.needs_unit_basis %} Needs unit basis{% endif %}</td>
+        <td>{{ fee.source_pages or fee.source_page or fee.source_cell_range or '' }}</td>
+        <td>{{ fee.fee_type_name or 'Unmapped' }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
 </section>
 {% endif %}
 

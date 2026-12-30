@@ -32,6 +32,7 @@ class FeeBook:
                                    FROM fees f
                                    LEFT JOIN fee_types t ON t.id = f.fee_type_id
                                    LEFT JOIN unit_bases u ON u.id = f.unit_basis_id
+                                  WHERE f.replaced_at IS NULL
                                   ORDER BY f.id""")
 
     @staticmethod
@@ -82,7 +83,8 @@ class FeeBook:
         run(conn, """UPDATE fees SET name_as_written=:name, fee_type_id=:type, amount_kind=:kind, amount=:amount,
                             amount_text=:atext, unit_basis_id=:unit, source_file_id=:file, source_page=:page,
                             source_sheet=:sheet, source_cell_range=:cells, source_text=:source,
-                            confidence_label=:conf, client_state=:cstate, updated_at=:t, updated_by=:u
+                            confidence_label=:conf, client_state=:cstate, updated_at=:t, updated_by=:u,
+                            staff_edited=true
                       WHERE id=:id""",
             name=parsed["name_as_written"], type=parsed["fee_type_id"], kind=parsed["amount_kind"],
             amount=parsed["amount"], atext=parsed["amount_text"], unit=parsed["unit_basis_id"],
@@ -90,10 +92,19 @@ class FeeBook:
             cells=parsed["source_cell_range"], source=parsed["source_text"], conf=parsed["confidence_label"],
             cstate=parsed["client_state"], t=now(), u=actor["id"], id=fee_id)
         FeeBook._save_tiers(conn, fee_id, parsed["tiers"])
+        label = None
+        if parsed["tiers"]:
+            label = "Tiers overlap" if FeeBook._stored_tiers_overlap(conn, fee_id) else None
+        run(conn, "UPDATE fees SET tier_label=:l WHERE id=:id", l=label, id=fee_id)
         audit.record(conn, action="fee.edit", object_type="fee", object_id=fee_id, actor=actor,
                      old={"amount_kind": row["amount_kind"], "state": row["state"]},
                      new={"amount_kind": parsed["amount_kind"], "state": row["state"]})
-        return Result(True, "Saved")
+        result = Result(True, "Saved")
+        if parsed["tiers"] and parsed["fee_type_id"]:
+            kind = one(conn, "SELECT tiered FROM fee_types WHERE id=:id", id=parsed["fee_type_id"])
+            if kind is not None and not kind["tiered"]:
+                result.warning = "This type is not marked Tiered"
+        return result
 
     @staticmethod
     def set_state(conn, fee_id: int, new_state: str | None, actor: dict) -> Result:
@@ -110,6 +121,8 @@ class FeeBook:
                 return Result(False, MSG_TYPE)
             if row["amount_kind"] in NEEDS_UNIT and not row["unit_basis_id"]:
                 return Result(False, MSG_UNIT)
+            if FeeBook._stored_tiers_overlap(conn, fee_id):
+                return Result(False, MSG_OVERLAP)
         if row["state"] == state:
             return Result(True, "Saved")
         run(conn, "UPDATE fees SET state=:s, updated_at=:t, updated_by=:u WHERE id=:id",
@@ -234,9 +247,20 @@ class FeeBook:
         for left, right in zip(ordered, ordered[1:]):
             if left["upper_bound"] is None or right["lower_bound"] is None:
                 continue
-            if left["upper_bound"] >= right["lower_bound"]:
+            if left["upper_bound"] > right["lower_bound"]:
                 return [], MSG_OVERLAP
         return tiers, None
+
+    @staticmethod
+    def _stored_tiers_overlap(conn, fee_id: int) -> bool:
+        tiers = all_rows(conn, "SELECT * FROM fee_tiers WHERE fee_id=:id ORDER BY sort_order, id", id=fee_id)
+        ordered = sorted(tiers, key=lambda item: (item["lower_bound"] is None, item["lower_bound"] or 0))
+        for left, right in zip(ordered, ordered[1:]):
+            if left["upper_bound"] is None or right["lower_bound"] is None:
+                continue
+            if left["upper_bound"] > right["lower_bound"]:
+                return True
+        return False
 
     @staticmethod
     def _save_tiers(conn, fee_id: int, tiers: list[dict]) -> None:

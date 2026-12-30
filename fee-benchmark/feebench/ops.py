@@ -39,6 +39,8 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON login_throttle TO cli_fb_app;
 GRANT SELECT, INSERT ON audit_log, age_flag_runs TO cli_fb_app;
 GRANT SELECT, INSERT, UPDATE ON unit_bases, fee_groups, fee_types, fees, file_processing_events TO cli_fb_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON fee_type_aliases, fee_tiers, file_pages, file_tables, file_sheets TO cli_fb_app;
+GRANT SELECT, INSERT, UPDATE, DELETE ON near_duplicate_flags TO cli_fb_app;
+GRANT SELECT, INSERT ON extract_existing_runs TO cli_fb_app;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO cli_fb_app;
 """
 

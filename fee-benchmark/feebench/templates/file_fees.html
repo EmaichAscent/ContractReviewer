@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}Fees found{% endblock %}
+{% block content %}
+<p><a href="{{ url_for('library.detail', file_id=item.id) }}">Back to file</a></p>
+<h1>Fees found</h1>
+<p>{{ item.processing_label }}</p>
+<p>This list is read-only. Nothing here can be edited.</p>
+{% if fees %}
+<table>
+  <thead>
+    <tr>
+      <th>Name as written</th>
+      <th>Amount</th>
+      <th>Billing method</th>
+      <th>Page</th>
+      <th>Matched fee type</th>
+      <th>Confidence</th>
+    </tr>
+  </thead>
+  <tbody>
+  {% for fee in fees %}
+    <tr>
+      <td>{{ fee.name_as_written }}</td>
+      <td>{% if fee.amount is not none %}{{ fee.amount }}{% else %}{{ fee.amount_text or fee.amount_kind }}{% endif %}</td>
+      <td>{{ fee.unit_basis_name or '' }}{% if fee.needs_unit_basis %} Needs unit basis{% endif %}</td>
+      <td>{{ fee.source_pages or fee.source_page or fee.source_cell_range or '' }}</td>
+      <td>{{ fee.fee_type_name or 'Unmapped' }}</td>
+      <td>{{ fee.confidence_label or '' }}{% if fee.tier_label %} {{ fee.tier_label }}{% endif %}</td>
+    </tr>
+    {% if fee.tiers %}
+    <tr><td colspan="6">
+      <ul>
+      {% for tier in fee.tiers %}
+        <li>{{ tier.lower_bound }} to {{ tier.upper_bound if tier.upper_bound is not none else 'no upper limit' }}: {{ tier.rate }}</li>
+      {% endfor %}
+      </ul>
+    </td></tr>
+    {% endif %}
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p>0 fees found</p>
+{% endif %}
+{% endblock %}

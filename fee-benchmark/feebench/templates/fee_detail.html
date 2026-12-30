@@ -5,6 +5,9 @@
 <h1>Fee</h1>
 <section class="card">
   <p>State: {{ fee.state }}</p>
+  {% if fee.tier_label %}<p class="tier-label">{{ fee.tier_label }}</p>{% endif %}
+  {% if fee.notes %}<p class="fee-notes">{{ fee.notes }}</p>{% endif %}
+  {% if fee.match_method %}<p>Match method: {{ fee.match_method }}</p>{% endif %}
   <p>As-read snapshot is kept and is not changed by later edits.</p>
   <form method="post" action="{{ url_for('fees.fee_edit', fee_id=fee.id) }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">

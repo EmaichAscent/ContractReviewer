@@ -61,6 +61,9 @@ def library():
         page = LibraryCatalog.page(conn, request.args)
         clients = ClientDirectory.list_all(conn)
         waiting = Processing.waiting_count(conn)
+        from ..duplicates import NearDuplicates
+        for row in page["rows"]:
+            row["duplicate_flags"] = NearDuplicates.flags_for(conn, row["id"])
     kept = {key: value for key, value in request.args.items() if key != "page" and value}
 
     def page_url(number):
@@ -135,9 +138,15 @@ def detail(file_id: int):
                                             WHERE attached_to IS NULL AND classification = 'agreement'
                                               AND removed_at IS NULL AND id <> :id
                                             ORDER BY lower(original_name), id""", id=file_id)
+        from ..duplicates import NearDuplicates
+        from ..extract import FeeExtractor
+        from ..suggest import DateSuggest
+        flags = NearDuplicates.flags_for(conn, file_id)
+        fees = FeeExtractor.current_fees(conn, file_id)
+        date_labels = DateSuggest.labels(item.get("suggested_dates") or [])
     return render_template("file_detail.html", item=item, clients=clients, states=UsState.ALL,
                            classifications=Classification.CHOICES, roles=PackageRole.CHOICES,
-                           agreements=agreements)
+                           agreements=agreements, flags=flags, fees=fees, date_labels=date_labels)
 
 
 @bp.get("/files/<int:file_id>/download")

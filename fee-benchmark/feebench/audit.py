@@ -59,6 +59,15 @@ ACTIONS = {
     "fee.state": "Fee state changed",
     "file.retry": "File reading retried",
     "file.read_existing": "Existing files queued to be read",
+    "file.extract": "Fees pulled out of a file",
+    "file.extract_existing": "Fees pulled out of files already read",
+    "file.duplicate_not": "Near-duplicate flag cleared",
+    "file.duplicate_exclude": "File excluded as duplicate",
+    "file.duplicate_undo": "Duplicate exclusion undone",
+    "file.suggest_classify_accept": "Classification suggestion accepted",
+    "file.suggest_date_accept": "Contract date suggestion accepted",
+    "file.suggest_date_ignore": "Contract date suggestion ignored",
+    "fee.rematch": "Unmapped fees re-matched",
 }
 
 FORBIDDEN_KEY_PARTS = ("password", "hash", "token", "secret", "link_url", "content", "text")

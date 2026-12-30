@@ -132,7 +132,8 @@ def truncate_all(owner_engine):
     with owner_engine.begin() as conn:
         conn.execute(text("SET LOCAL session_replication_role = replica"))  # skip the audit no-truncate trigger
         conn.execute(text("""TRUNCATE audit_log, user_sessions, set_password_links, login_throttle, app_settings,
-                                      age_flag_runs, file_processing_events, file_pages, file_tables, file_sheets,
+                                      age_flag_runs, extract_existing_runs, near_duplicate_flags,
+                                      file_processing_events, file_pages, file_tables, file_sheets,
                                       fee_tiers, fees, fee_type_aliases, fee_types, fee_groups, unit_bases,
                                       stored_files, clients, users RESTART IDENTITY CASCADE"""))
 

@@ -36,6 +36,14 @@ Signed out: `/api/*` returns 401; `/files/*` returns 401 with the sign-in page; 
 | `/fees` | GET, POST | staff |
 | `/fees/<int:fee_id>` | GET, POST | staff |
 | `/fees/<int:fee_id>/state` | POST | staff |
+| `/files/<int:file_id>/fees` | GET | staff |
+| `/files/<int:file_id>/duplicate/not` | POST | staff |
+| `/files/<int:file_id>/duplicate/exclude` | POST | staff |
+| `/files/<int:file_id>/duplicate/undo` | POST | staff |
+| `/files/<int:file_id>/suggestion/classification` | POST | staff |
+| `/files/<int:file_id>/suggestion/date` | POST | staff |
+| `/files/<int:file_id>/suggestion/date/ignore` | POST | staff |
+| `/admin/fees/rematch` | POST | admin |
 | `/files/<int:file_id>/text` | GET | staff |
 | `/files/<int:file_id>/pages/<int:page_number>` | GET | staff |
 | `/files/<int:file_id>/sheets/<sheet_name>` | GET | staff |

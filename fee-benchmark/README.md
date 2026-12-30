@@ -6,7 +6,9 @@ database, storage or config with the existing ContractReviewer app at the repo r
 
 Release 0A: CLI-US-001 to CLI-US-006, accounts and access.
 Release 0B: CLI-US-008 to CLI-US-017 and CLI-US-021, the document library.
-Release 1A (this branch): CLI-US-022 to CLI-US-031, fee types, fee records, and local document reading.
+Release 1A: CLI-US-022 to CLI-US-031, fee types, fee records, and local document reading.
+Release 1B (this branch): CLI-US-018 to CLI-US-020, CLI-US-032 to CLI-US-036, and CLI-US-FU-031-6,
+pulling out fees, near-duplicate flags, and classification and date suggestions.
 The older-than-5-years flag refreshes monthly (`manage.py recalculate-age-flags`,
 00:05 ET on the 1st) and whenever a contract date is saved. That command is not
 scheduled on Railway.

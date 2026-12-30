@@ -112,6 +112,8 @@ class CountingRules:
             return False
         if row.get("attached_to") is not None:
             return False
+        if row.get("duplicate_excluded"):
+            return False
         return row.get("classification") == "agreement"
 
 
@@ -431,7 +433,9 @@ class UploadService:
                     audit.record(conn, action="file.upload", object_type="file", object_id=row["id"], actor=actor,
                                  new={"name": clean, "size_bytes": written.size, "sha256": written.sha256})
                     from .processing import Processing
+                    from .duplicates import NearDuplicates
                     Processing.queue_upload(conn, row["id"])
+                    NearDuplicates.refresh_file(conn, row["id"])
                 except Exception:
                     ObjectStore.discard(root, written.key)
                     raise
@@ -489,6 +493,8 @@ class LibraryFiles:
         audit.record(conn, action="file.client", object_type="file", object_id=file_id, actor=actor,
                      old={"client_id": row["client_id"], "name": previous["name"] if previous else ""},
                      new={"client_id": client["id"], "name": client["name"]})
+        from .duplicates import NearDuplicates
+        NearDuplicates.refresh_with_attachments(conn, file_id)
         return Result(True, "Saved")
 
     @staticmethod
@@ -600,6 +606,8 @@ class LibraryFiles:
         audit.record(conn, action="file.attach", object_type="file", object_id=file_id, actor=actor,
                      old={"attached_to": None, "role": ""},
                      new={"attached_to": parent_id, "role": PackageRole.label(role), "agreement": parent["original_name"]})
+        from .duplicates import NearDuplicates
+        NearDuplicates.refresh_file(conn, file_id)
         return Result(True, "Saved")
 
     @staticmethod
@@ -622,6 +630,8 @@ class LibraryFiles:
         audit.record(conn, action="file.detach", object_type="file", object_id=file_id, actor=actor,
                      old={"attached_to": child["attached_to"], "role": PackageRole.label(child["package_role"])},
                      new={"attached_to": None, "role": ""})
+        from .duplicates import NearDuplicates
+        NearDuplicates.refresh_file(conn, file_id)
         return Result(True, "Saved")
 
     @staticmethod
@@ -687,6 +697,8 @@ class LibraryCatalog:
         SELECT f.id, f.original_name, f.size_bytes, f.sha256, f.uploaded_at, f.removed_at,
                f.classification, f.attached_to, f.package_role, f.age_flag,
                f.processing_status, f.failure_reason, f.contains_tracked_changes, f.hidden_sheet_notes,
+               f.fee_count, f.duplicate_excluded, f.suggested_classification, f.suggestion_reason,
+               f.suggested_dates, f.date_suggestion_ignored,
                f.contract_date, f.contract_year, f.contract_precision, f.contract_date_type, f.client_id,
                u.email AS uploaded_by_email,
                p.original_name AS parent_name, p.classification AS parent_classification,
@@ -786,7 +798,8 @@ class LibraryCatalog:
         age = (row["parent_age_flag"] if use_parent else row["age_flag"]) or AgeFlag.UNKNOWN
         label, year_only = ContractDate.display(precision, year, full)
         parent_class = row.get("parent_classification")
-        not_counted = row["classification"] != "agreement" or (use_parent and parent_class not in (None, "agreement"))
+        not_counted = (row["classification"] != "agreement" or (use_parent and parent_class not in (None, "agreement"))
+                       or bool(row.get("duplicate_excluded")))
         return {
             "id": row["id"],
             "original_name": row["original_name"],
@@ -811,10 +824,13 @@ class LibraryCatalog:
             "age_flag": age,
             "status": "Removed" if row["removed_at"] else "Uploaded",
             "processing_status": row.get("processing_status") or "Uploaded",
-            "processing_label": (
-                f"Failed: {row['failure_reason']}" if (row.get("processing_status") == "Failed" and row.get("failure_reason"))
-                else (row.get("processing_status") or "Uploaded")
-            ),
+            "processing_label": LibraryCatalog._processing_label(row),
+            "fee_count": row.get("fee_count") or 0,
+            "duplicate_excluded": bool(row.get("duplicate_excluded")),
+            "suggested_classification": row.get("suggested_classification"),
+            "suggestion_reason": row.get("suggestion_reason") or "",
+            "suggested_dates": LibraryCatalog._dates(row.get("suggested_dates")),
+            "date_suggestion_ignored": bool(row.get("date_suggestion_ignored")),
             "failure_reason": row.get("failure_reason"),
             "contains_tracked_changes": bool(row.get("contains_tracked_changes")),
             "hidden_sheet_notes": row.get("hidden_sheet_notes") or "",
@@ -825,7 +841,23 @@ class LibraryCatalog:
             "attached_to": row["attached_to"],
             "parent_name": row.get("parent_name") or "",
             "is_attachment": use_parent,
+            "excluded_label": "Excluded as duplicate" if row.get("duplicate_excluded") else "",
+            "duplicate_flags": [],
         }
+
+    @staticmethod
+    def _processing_label(row: dict) -> str:
+        from .processing import Processing
+        return Processing.display(row)
+
+    @staticmethod
+    def _dates(value):
+        if not value:
+            return []
+        if isinstance(value, str):
+            import json
+            return json.loads(value)
+        return value
 
     @staticmethod
     def page(conn, args) -> dict:
