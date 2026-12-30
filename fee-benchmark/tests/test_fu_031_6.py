@@ -53,12 +53,25 @@ def test_tc_fu_031_6_4_other_clean_pages_stay_normal(admin_client, app, owner_en
         assert _body(owner_engine, file_id)["low_quality"] is False, (name, _body(owner_engine, file_id)["body"])
 
 
+def _raw_ocr_tokens(pdf_bytes, page_index=0):
+    import pytesseract
+    from feebench.reading import OcrEngine
+    from pdf2image import convert_from_bytes
+
+    image = convert_from_bytes(pdf_bytes, dpi=200)[page_index]
+    upright, _rotation = OcrEngine._upright(image)
+    data = pytesseract.image_to_data(upright, lang="eng", output_type=pytesseract.Output.DICT)
+    return [token.strip() for token in data.get("text", []) if token and token.strip()]
+
+
 def test_tc_fu_031_6_5_printed_words_are_kept(admin_client, app, owner_engine):
     fixtures = {
         "margin.pdf": HandwritingPages.margin_original(),
         "margin4.pdf": HandwritingPages.margin_close(),
         "faint-page-7.pdf": HandwritingPages.faint_page7(),
         "logo.pdf": HandwritingPages.logo(),
+        "ffx_amounts.pdf": HandwritingPages.amounts_column(),
+        "wide-amounts.pdf": HandwritingPages.wide_amount_schedule(),
     }
     fixtures.update(HandwritingPages.other_handwriting())
     fixtures.update(HandwritingPages.other_clean())
@@ -68,15 +81,32 @@ def test_tc_fu_031_6_5_printed_words_are_kept(admin_client, app, owner_engine):
     for name, pdf in fixtures.items():
         file_id = store(admin_client, f"keep-{name}", pdf)
         drain(app)
-        body = _body(owner_engine, file_id)["body"].casefold()
-        if name in ("degraded.pdf", "smudged.pdf", "blur.pdf", "hand.pdf", "hand-style.pdf", "signed.pdf", "marginrepo.pdf"):
-            assert body.strip(), name
-            continue
-        expected = PRINTED_WORDS
-        if name in ("hand2.pdf", "hand3.pdf", "sig.pdf"):
-            expected = ("board", "directors", "quarter", "community", "notices", "owner")
-        missing = [word for word in expected if word not in body]
-        assert missing == [], (name, missing, body)
+        saved_pages = pages(owner_engine, file_id)
+        assert saved_pages, name
+        for index, page in enumerate(saved_pages):
+            body = page["body"]
+            saved = body.split()
+            if name in ("degraded.pdf", "smudged.pdf", "blur.pdf"):
+                for token in _raw_ocr_tokens(pdf, index):
+                    assert token in saved, (name, page["page_number"], token, body)
+                continue
+            if name == "marginrepo.pdf":
+                assert body.strip(), name
+                continue
+            expected = PRINTED_WORDS
+            if name in ("hand2.pdf", "hand3.pdf", "sig.pdf"):
+                expected = ("board", "directors", "quarter", "community", "notices", "owner")
+            if name == "ffx_amounts.pdf":
+                for amount in ("$20.00", "$25.00", "$30.00", "$35.00"):
+                    assert amount in body, (name, amount, body)
+            if name == "wide-amounts.pdf":
+                for amount in ("$20.50", "$25.50", "$30.50", "$35.50", "$40.50", "$45.50"):
+                    assert amount in body, (name, amount, body)
+            if name == "ff_section.pdf":
+                assert "3.2" in body, body
+            missing = [word for word in expected if word not in body.casefold()]
+            if name not in ("ffx_amounts.pdf", "wide-amounts.pdf"):
+                assert missing == [], (name, missing, body)
 
 
 def test_tc_fu_031_6_6_degraded_printed_scans_stay_low_quality(admin_client, app, owner_engine):
@@ -109,4 +139,6 @@ def test_tc_fu_031_6_8_original_margin_notes_hold_back_separated_handwriting(adm
         assert word in body, word
     for phrase in ("too expensive", "ask treasurer", "remove clause"):
         assert phrase not in body
+    for word in ("expensive", "clause", "creasurer", "remove"):
+        assert word not in body
     assert page["low_quality"] is True

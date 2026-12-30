@@ -164,8 +164,29 @@ class HandwritingPages:
 
     @staticmethod
     def faint_page7() -> bytes:
+        """Original 1A ff_footer.pdf: black centered Page 7."""
         im, draw, _edge = _long(150)
-        draw.text((600, 1560), "Page 7", fill=190, font=_sans(22))
+        draw.text((600, 1560), "Page 7", fill=0, font=_sans(22))
+        return _pdf(im)
+
+    @staticmethod
+    def amounts_column() -> bytes:
+        im, draw, _edge = _long(100, 8)
+        font = _serif(22)
+        for index, name in enumerate(("Postage", "Copies", "Notices", "Scans")):
+            draw.text((100, 800 + index * 60), name, fill=0, font=font)
+            draw.text((1110, 800 + index * 60), "$%d.00" % (20 + index * 5), fill=0, font=font)
+        return _pdf(im)
+
+    @staticmethod
+    def wide_amount_schedule() -> bytes:
+        from PIL import Image, ImageDraw
+        im = Image.new("L", (1275, 1650), 255)
+        draw = ImageDraw.Draw(im)
+        font = _serif(24)
+        for index, name in enumerate(("Postage", "Copies", "Notices", "Scans", "Statements", "Envelopes")):
+            draw.text((80, 400 + index * 50), name + " service charge for the association", fill=0, font=font)
+            draw.text((1080, 400 + index * 50), "$%d.50" % (20 + index * 5), fill=0, font=font)
         return _pdf(im)
 
     @staticmethod

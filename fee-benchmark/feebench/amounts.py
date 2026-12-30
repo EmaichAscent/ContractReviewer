@@ -86,7 +86,7 @@ class AmountRules:
         re.IGNORECASE,
     )
     DOLLAR = re.compile(r"\$\s*(\d[\d,]*(?:\.\d+)?)")
-    BARE_AMOUNT = re.compile(r"(?<![\d.])(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+\.\d+)(?![\d])")
+    BARE_AMOUNT = re.compile(r"(?<![\d.])(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+\.\d+|\d+)(?![\d])")
     PERCENT = re.compile(r"(\d+(?:\.\d+)?)\s*(?:%|percent\b)", re.IGNORECASE)
     PLUS_NOTE = re.compile(r"\bplus\s+([a-z][a-z\s/-]{1,40})", re.IGNORECASE)
 

@@ -147,6 +147,24 @@ def test_tc_027_7_reextraction_replaces_only_unedited_proposed_fees(admin_client
         assert after[fee_id]["state"] == before[fee_id]["state"]
         assert after[fee_id]["replaced_at"] is None
     assert after[proposed_id]["replaced_at"] is not None
+    extracted = [row for row in fees_for(owner_engine, file_id) if row["origin"] == "extracted" and row["name_as_written"] == current[0]["name_as_written"]]
+    assert extracted
+    target = extracted[0]
+    edited = admin_client.post(f"/fees/{target['id']}", data={
+        "name_as_written": target["name_as_written"], "amount_kind": "Dollar amount",
+        "amount": "99.00", "unit_basis_id": str(target["unit_basis_id"] or ""),
+        "fee_type_id": str(target["fee_type_id"] or ""),
+        "source_file_id": str(file_id), "source_page": str(target["source_page"] or ""),
+    })
+    assert edited.status_code in (200, 302), edited.data[:300]
+    before_count = len(fees_for(owner_engine, file_id))
+    with app.app_context():
+        with app.extensions["feebench_engine"].begin() as conn:
+            Processing.extract_file(conn, file_id)
+    after_fees = fees_for(owner_engine, file_id)
+    assert len(after_fees) == before_count
+    edited_row = [row for row in after_fees if row["id"] == target["id"]][0]
+    assert float(edited_row["amount"]) == 99.00
 
 
 def test_tc_027_8_step_over_ten_minutes_fails_timed_out(admin_client, app, owner_engine, clock):

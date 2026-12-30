@@ -764,8 +764,17 @@ class OcrEngine:
             or OcrEngine._short_weak_line(lines)
             or OcrEngine._degraded_lines(lines)
         )
-        if (low_quality and not handwriting_signal and confidence >= 85
-                and OcrEngine._clean_marks_only(upright, lines, confidence)):
+        footer_only = (
+            confidence >= 85
+            and OcrEngine._clean_marks_only(upright, lines, confidence)
+            and not drop_lines
+            and not OcrEngine._right_margin_close(upright, lines)
+            and not OcrEngine._short_weak_line(lines)
+            and not OcrEngine._degraded_lines(lines)
+            and not OcrEngine._margin_note_outside_footer(upright, lines)
+            and OcrEngine._ink_only_footer_or_logo(upright, lines)
+        )
+        if low_quality and footer_only:
             low_quality = False
         return body, confidence, rotation, low_quality, DocumentReader._text_len(raw)
 
@@ -1005,15 +1014,32 @@ class OcrEngine:
         column_right = sorted(printed_rights)[len(printed_rights) // 2]
         drop = set()
         line_stats = {key: OcrEngine._line_stats(image, items) for key, items in lines.items()}
-        for index, (_token, score, line, box) in enumerate(words):
-            stats = line_stats.get(line) or {}
-            if box[0] < column_right + 18:
-                continue
-            if stats.get("printed") and score >= 85:
-                continue
-            if score < 85 or not stats.get("printed"):
+        by_line = {}
+        for index, (token, score, line, box) in enumerate(words):
+            by_line.setdefault(line, []).append((index, token, score, box))
+        for line, items in by_line.items():
+            ordered = sorted(items, key=lambda item: item[3][0])
+            printed_end = None
+            for index, token, score, box in ordered:
+                if OcrEngine._printed_amount(token) or OcrEngine._neutral_token(token):
+                    if printed_end is None or box[0] <= printed_end + 40:
+                        printed_end = box[0] + box[2]
+                    continue
+                separated = printed_end is not None and box[0] > printed_end + 40
+                right_only = printed_end is None and box[0] >= column_right + 18
+                if not separated and not right_only:
+                    if score >= 80 or OcrEngine._printed_amount(token):
+                        printed_end = box[0] + box[2]
+                    continue
+                # A separated right-hand stroke that is not a printed amount is handwriting.
                 drop.add(index)
         return drop
+
+    @staticmethod
+    def _printed_amount(token: str) -> bool:
+        import re
+        text = (token or "").strip().strip(".,;:")
+        return bool(re.fullmatch(r"[$€£]?\d[\d,]*(\.\d+)?%?", text))
 
     @staticmethod
     def _right_margin_close(image, lines) -> bool:
@@ -1188,6 +1214,57 @@ class OcrEngine:
             return False
         for stats in stats_by_key.values():
             if stats["printed"] or stats["heading"] or stats["confidence"] >= 85:
+                continue
+            taller = stats["height"] >= printed_height * 1.25
+            shifted = abs(stats["left"] - printed_left) >= 30
+            irregular = stats["baseline"] >= 6 or stats["confidence"] < 85
+            if taller and shifted and irregular:
+                return True
+        return False
+
+    @staticmethod
+    def _ink_only_footer_or_logo(image, lines) -> bool:
+        """True when margin ink is only a footer mark or a compact header logo."""
+        if not OcrEngine._margin_ink(image, lines):
+            return True
+        gray = image.convert("L")
+        width, height = gray.size
+        pixels = gray.load()
+        explained = [box for items in lines.values() for _token, score, box in items if score >= 85]
+        for y in range(int(height * 0.10), int(height * 0.88), 3):
+            for x in range(4, width - 4, 3):
+                if pixels[x, y] >= 170:
+                    continue
+                if any(box[0] - 3 <= x <= box[0] + box[2] + 3 and box[1] - 3 <= y <= box[1] + box[3] + 3 for box in explained):
+                    continue
+                logo_corner = y < height * 0.16 and (x < width * 0.22 or x > width * 0.78)
+                if logo_corner:
+                    continue
+                return False
+        return True
+
+    @staticmethod
+    def _margin_note_outside_footer(image, lines) -> bool:
+        """A margin-note signal counts only when the odd line is not a footer mark."""
+        height = image.size[1]
+        printed = []
+        stats_by_key = {}
+        for key, items in lines.items():
+            stats = OcrEngine._line_stats(image, items)
+            stats_by_key[key] = stats
+            if stats["printed"] or stats["heading"]:
+                printed.append(stats)
+        if not printed:
+            return False
+        printed_height = sorted(item["height"] for item in printed)[len(printed) // 2]
+        printed_left = sorted(item["left"] for item in printed)[len(printed) // 2]
+        if printed_height <= 0:
+            return False
+        for key, stats in stats_by_key.items():
+            if stats["printed"] or stats["heading"] or stats["confidence"] >= 85:
+                continue
+            top = min(box[1] for _token, _score, box in lines[key])
+            if top > height * 0.88:
                 continue
             taller = stats["height"] >= printed_height * 1.25
             shifted = abs(stats["left"] - printed_left) >= 30

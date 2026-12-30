@@ -53,7 +53,7 @@ ADDRESS = re.compile(r"\b[A-Z][a-z]+,\s*[A-Z]{2}\s+\d{5}\b")
 class ClassificationSuggest:
     @staticmethod
     def suggest(filename: str | None, first_page: str | None) -> tuple[str | None, str]:
-        name = (filename or "").casefold()
+        name = re.sub(r"[_\-.]+", " ", (filename or "").casefold())
         for word, slug in NAME_WORDS:
             if re.search(rf"\b{re.escape(word)}\b", name):
                 label = Classification.label(slug)
@@ -61,7 +61,7 @@ class ClassificationSuggest:
         page = first_page or ""
         if re.search(r"management agreement", page, re.IGNORECASE) and SIGNATURE.search(page):
             return "agreement", "Suggested: Agreement. First page contains 'Management Agreement' and a signature block"
-        folded_page = page.casefold()
+        folded_page = re.sub(r"[_\-.]+", " ", page.casefold())
         for word, slug in NAME_WORDS:
             if re.search(rf"\b{re.escape(word)}\b", folded_page):
                 label = Classification.label(slug)

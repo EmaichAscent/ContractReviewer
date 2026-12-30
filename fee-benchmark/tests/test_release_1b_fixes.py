@@ -109,3 +109,87 @@ def test_table_row_confidence_is_high_or_medium(admin_client, app, owner_engine)
     assert found
     assert all(row["confidence_label"] in ("High", "Medium") for row in found)
     assert any(row["confidence_label"] == "High" for row in found)
+    bare = extract_agreement(admin_client, app, "confidence-no-unit.xlsx", MadeUpFees.xlsx_numeric_amount())
+    rows = [row for row in fees_for(owner_engine, bare) if "numeric levy" in row["name_as_written"].casefold()]
+    assert rows
+    assert rows[0]["confidence_label"] == "Medium"
+
+
+def test_spreadsheet_rows_are_not_duplicated(admin_client, app, owner_engine):
+    from openpyxl import Workbook
+    import io
+    book = Workbook()
+    sheet = book.active
+    sheet.title = "Fees"
+    sheet.append(["Fee", "Amount", "Unit"])
+    sheet.append(["Copies", "$0.15", "Per page"])
+    sheet.append(["Scans", "$0.25", "Per page"])
+    sheet.append(["Notices", "$0.40", "Per notice"])
+    buf = io.BytesIO()
+    book.save(buf)
+    file_id = extract_agreement(admin_client, app, "three-rows.xlsx", buf.getvalue())
+    found = fees_for(owner_engine, file_id)
+    assert len(found) == 3
+    assert all(row["source_cell_range"] for row in found)
+
+
+def test_whole_number_spreadsheet_amount_stays_dollars(admin_client, app, owner_engine):
+    from openpyxl import Workbook
+    import io
+    book = Workbook()
+    sheet = book.active
+    sheet.title = "Fees"
+    sheet.append(["Fee", "Amount", "Unit"])
+    sheet.append(["Copies", 25, "Per page"])
+    buf = io.BytesIO()
+    book.save(buf)
+    file_id = extract_agreement(admin_client, app, "whole.xlsx", buf.getvalue())
+    row = fees_for(owner_engine, file_id)[0]
+    assert row["amount_kind"] == "Dollar amount"
+    assert float(row["amount"]) == 25
+
+
+def test_later_text_table_group_is_kept(admin_client, app, owner_engine):
+    file_id = extract_agreement(admin_client, app, "two-groups.pdf", MadeUpFees.pdf_sentences([
+        "Office services", "Fee Amount Unit", "Copies $0.15 Per page",
+        "Additional services", "Scans $0.25 Per page",
+    ]))
+    names = [row["name_as_written"] for row in fees_for(owner_engine, file_id)]
+    assert any("Copies" in name for name in names)
+    assert any("Scans" in name for name in names)
+
+
+def test_list_lines_stay_separate_fees(admin_client, app, owner_engine):
+    file_id = extract_agreement(admin_client, app, "fee-list.pdf", MadeUpFees.pdf_sentences([
+        "Copies $0.15 per page",
+        "Scans $0.25 per page",
+        "Notices $0.40 per notice",
+    ]))
+    found = fees_for(owner_engine, file_id)
+    amounts = sorted(float(row["amount"]) for row in found if row["amount"] is not None)
+    assert amounts == [0.15, 0.25, 0.40]
+
+
+def test_underscored_filename_gets_a_suggestion(admin_client, app, owner_engine):
+    file_id = store(admin_client, "draft_agreement.pdf", MadeUpFees.pdf_sentences([
+        "Maple Harbor Community Association made-up page with enough letters."]))
+    drain(app)
+    assert file_row(owner_engine, file_id)["suggested_classification"] == "draft"
+
+
+def test_will_pay_sentence_is_not_a_high_table_fee(admin_client, app, owner_engine):
+    file_id = extract_agreement(admin_client, app, "will-pay.pdf", MadeUpFees.pdf_sentences([
+        "Fee Amount",
+        "Copies $0.15 per page",
+        "The Association will pay $500 per month for landscaping.",
+    ]))
+    table = [row for row in fees_for(owner_engine, file_id) if "will pay" in (row["source_text"] or "").casefold()]
+    assert all(row["confidence_label"] != "High" for row in table)
+
+
+def test_tier_table_keeps_fee_name_and_billing_method(admin_client, app, owner_engine):
+    file_id = extract_agreement(admin_client, app, "named-tiers.docx", MadeUpFees.docx_tier_table())
+    fee = [row for row in fees_for(owner_engine, file_id) if row["amount_kind"] == "Percentage" or row.get("tier_label") is not None or True]
+    named = [row for row in fees_for(owner_engine, file_id) if "coordination" in row["name_as_written"].casefold() or "project" in row["name_as_written"].casefold()]
+    assert named
+    assert named[0]["unit_basis_id"] is not None

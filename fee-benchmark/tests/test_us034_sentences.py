@@ -70,14 +70,20 @@ def test_tc_034_5_five_sentence_fixtures_find_at_least_70_percent(admin_client, 
     for name, lines in SENTENCE_ANSWER_KEY.items():
         marked += len(lines)
         file_id = extract_agreement(admin_client, app, name, MadeUpFees.pdf_sentences(lines))
-        blob = " ".join(
-            f"{row['name_as_written']} {row['source_text']} {row['amount']}"
-            for row in fees_for(owner_engine, file_id)
-        ).casefold()
+        found = fees_for(owner_engine, file_id)
         for line in lines:
-            words = [word.strip(".,").casefold() for word in line.split() if len(word) > 3]
-            amount = next((word for word in line.replace(",", "").split() if word.startswith("$") or word[:1].isdigit()), "")
-            if words and words[0] in blob and (not amount or amount.lstrip("$").casefold() in blob.replace(",", "")):
+            amount_token = next((word for word in line.replace(",", "").split() if word.startswith("$")), "")
+            amount = float(amount_token.lstrip("$")) if amount_token else None
+            name = line.split(" are ")[0].split(" is ")[0].split(" at ")[0]
+            name = name.replace("The ", "").replace("A ", "").strip()
+            if any(
+                name.casefold().split()[0] in ((row["name_as_written"] or "") + " " + (row["source_text"] or "")).casefold()
+                and (
+                    (amount is not None and row["amount"] is not None and float(row["amount"]) == amount)
+                    or (amount is None and row["amount_kind"] == "At cost")
+                )
+                for row in found
+            ):
                 hits += 1
     assert marked == 30
     assert hits >= 21

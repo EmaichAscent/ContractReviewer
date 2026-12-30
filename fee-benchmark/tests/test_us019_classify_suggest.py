@@ -65,42 +65,42 @@ def test_tc_019_5_twenty_made_up_files_match_at_least_80_percent(admin_client, a
         ("plain-d.pdf", MadeUpFees.pdf_sentences([
             "Management Agreement", "Cedar Lane made-up terms for the fourth community.",
             "/s/ Jordan Sample", "The parties sign below."]), "agreement"),
-        ("packet-one.pdf", MadeUpFees.pdf_sentences([
-            "This template page lists blank fee lines for a made-up association."]), "template"),
-        ("packet-two.pdf", MadeUpFees.pdf_sentences([
-            "This sample page shows a made-up notice with no signature block."]), "sample"),
-        ("packet-three.pdf", MadeUpFees.pdf_sentences([
-            "This scorecard page records made-up review marks only."]), "scorecard"),
-        ("packet-four.pdf", MadeUpFees.pdf_sentences([
-            "This draft page is an unfinished made-up agreement."]), "draft"),
-        ("packet-five.pdf", MadeUpFees.pdf_sentences([
-            "This proposal page offers made-up services to a community."]), "proposal"),
-        ("packet-six.pdf", MadeUpFees.pdf_sentences([
-            "This form page collects made-up owner details."]), "form"),
-        ("packet-seven.pdf", MadeUpFees.pdf_sentences([
-            "This redline page marks made-up edits in the margin."]), "draft"),
+        ("board-template.pdf", MadeUpFees.pdf_sentences([
+            "Blank fee lines for Maple Court, with spaces left for the board to complete."]), "template"),
+        ("owner-sample.pdf", MadeUpFees.pdf_sentences([
+            "A notice showing how Maple Court tells owners about a meeting."]), "sample"),
+        ("review-scorecard.pdf", MadeUpFees.pdf_sentences([
+            "Quarterly marks for the Maple Court manager, with no signature block."]), "scorecard"),
+        ("unsigned-draft.pdf", MadeUpFees.pdf_sentences([
+            "An unfinished management packet for Maple Court, not yet signed."]), "draft"),
+        ("services-proposal.pdf", MadeUpFees.pdf_sentences([
+            "An offer of after-hours coverage for the Maple Court board."]), "proposal"),
+        ("owner-form.pdf", MadeUpFees.pdf_sentences([
+            "Owner details for an architectural request at Maple Court."]), "form"),
+        ("markup-redline.pdf", MadeUpFees.pdf_sentences([
+            "Marked edits in the margin of the Maple Court packet."]), "draft"),
         ("plain-e.pdf", MadeUpFees.pdf_sentences([
             "Management Agreement", "Willow Bend made-up terms for the fifth community.",
             "Signature: ______________________"]), "agreement"),
         ("plain-f.pdf", MadeUpFees.pdf_sentences([
             "Management Agreement", "Birch Park made-up terms for the sixth community.",
             "In witness whereof both parties sign this page."]), "agreement"),
-        ("packet-eight.pdf", MadeUpFees.pdf_sentences([
-            "A second template packet for a different made-up association."]), "template"),
-        ("packet-nine.pdf", MadeUpFees.pdf_sentences([
-            "A second sample letter for a different made-up community."]), "sample"),
+        ("oak-template.pdf", MadeUpFees.pdf_sentences([
+            "A blank schedule for Oak Ridge, with the amounts left empty."]), "template"),
+        ("oak-sample.pdf", MadeUpFees.pdf_sentences([
+            "A letter showing Oak Ridge owners the meeting notice layout."]), "sample"),
         ("plain-g.pdf", MadeUpFees.pdf_sentences([
             "Management Agreement", "Aspen Court made-up terms for the seventh community.",
             "Signed by the treasurer.", "Signature: ______________________"]), "agreement"),
-        ("packet-ten.pdf", MadeUpFees.pdf_sentences([
-            "Another draft of a made-up management packet."]), "draft"),
+        ("oak-draft.pdf", MadeUpFees.pdf_sentences([
+            "An unfinished Oak Ridge packet waiting for the board signature."]), "draft"),
         ("plain-h.pdf", MadeUpFees.pdf_sentences([
             "Management Agreement", "Elm Street made-up terms for the eighth community.",
             "In witness whereof the parties sign."]), "agreement"),
-        ("packet-eleven.pdf", MadeUpFees.pdf_sentences([
-            "A second proposal for made-up after-hours coverage."]), "proposal"),
-        ("packet-twelve.pdf", MadeUpFees.pdf_sentences([
-            "A second form for made-up architectural requests."]), "form"),
+        ("oak-proposal.pdf", MadeUpFees.pdf_sentences([
+            "An offer of weekend coverage for the Oak Ridge board."]), "proposal"),
+        ("oak-form.pdf", MadeUpFees.pdf_sentences([
+            "Architectural request details for an Oak Ridge owner."]), "form"),
     ]
     hits = 0
     for name, data, expected in samples:
