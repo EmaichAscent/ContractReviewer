@@ -62,23 +62,25 @@ class ClassificationSuggest:
         if re.search(r"management agreement", page, re.IGNORECASE) and SIGNATURE.search(page):
             return "agreement", "Suggested: Agreement. First page contains 'Management Agreement' and a signature block"
         folded_page = re.sub(r"[_\-.]+", " ", page.casefold())
+        lines = [line.strip() for line in page.splitlines() if line.strip()]
+        heading = " ".join(lines[:3])
+        # A type word counts when it is a title or heading, not a word buried in a sentence.
         for word, slug in NAME_WORDS:
-            if re.search(rf"\b{re.escape(word)}\b", folded_page):
+            if re.search(rf"(?im)^\s*{re.escape(word)}\b", page) or re.search(rf"\b{re.escape(word)}\b", heading, re.IGNORECASE):
+                if word == "form" and not re.search(r"(?im)^\s*form\b|\brequest form\b|\bintake form\b", page):
+                    continue
                 label = Classification.label(slug)
-                return slug, f"Suggested: {label}. First page contains '{word}'"
-        # Content cues describe the document kind. They do not use a file name.
-        content_cues = (
-            ("template", r"\b(blank|left empty|spaces left|to complete)\b"),
-            ("sample", r"\b(showing how|layout|example notice)\b"),
-            ("scorecard", r"\b(quarterly marks|review marks|score)\b"),
-            ("draft", r"\b(unfinished|not yet signed|waiting for|marked edits)\b"),
-            ("proposal", r"\b(offer of|proposed services|coverage for)\b"),
-            ("form", r"\b(request details|owner details|architectural request)\b"),
-        )
-        for slug, pattern in content_cues:
-            if re.search(pattern, folded_page):
-                label = Classification.label(slug)
-                return slug, f"Suggested: {label}. First page describes a {label.lower()}"
+                return slug, f"Suggested: {label}. First page heading contains '{word}'"
+        if re.search(r"\b(redline|tracked changes?|insertion|deletion)\b", folded_page) or re.search(r"~~.+~~|\[deleted\]|\[inserted\]", page, re.IGNORECASE):
+            return "draft", "Suggested: Draft. First page has a redline or tracked-change marker"
+        blanks = len(re.findall(r"_{3,}|\.{4,}|\[\s*\]", page))
+        fields = len(re.findall(r"(?im)^\s*[A-Z][A-Za-z ]{2,30}:\s*(_{2,}|\.{3,}|$)", page))
+        if blanks >= 2 or fields >= 2:
+            return "template", "Suggested: Template. First page has blank fields or placeholders"
+        if re.search(r"(?im)^\s*(criteria|criterion|rating|score)\b", page) and len(re.findall(r"\b\d+\s*/\s*\d+\b", page)) >= 2:
+            return "scorecard", "Suggested: Scorecard. First page has a score table"
+        if fields >= 1 and re.search(r"(?im)^\s*(name|date|unit|owner|signature)\s*:", page):
+            return "form", "Suggested: Form. First page has labeled form fields"
         return None, "No suggestion"
 
     @staticmethod

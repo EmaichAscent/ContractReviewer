@@ -203,13 +203,15 @@ class FeeFinder:
 
     @staticmethod
     def _header(grid) -> tuple[int | None, dict]:
-        for index, row in enumerate(grid[:6]):
+        for index, row in enumerate(grid):
             values = [("" if cell is None else str(cell)).strip() for cell in row]
             joined = " ".join(values)
             header_cells = [value for value in values if value]
-            # A title such as "Fee schedule" is one cell. A real header has
-            # separate column words, and the rows below it look like fee data.
-            if len(header_cells) < 2:
+            # A title such as "Fee schedule" is one cell, or the same title
+            # repeated across cells. A real header has separate column words.
+            if len(header_cells) < 2 or len({value.casefold() for value in header_cells}) < 2:
+                continue
+            if not any(len(value) <= 24 for value in header_cells):
                 continue
             if HEADER_FEE.search(joined) and (HEADER_AMOUNT.search(joined) or HEADER_UNIT.search(joined)):
                 if not FeeFinder._rows_look_like_fees(grid, index):
@@ -246,7 +248,7 @@ class FeeFinder:
     @staticmethod
     def _rows_look_like_fees(grid, header_index) -> bool:
         hits = 0
-        for row in grid[header_index + 1:header_index + 5]:
+        for row in grid[header_index + 1:]:
             joined = " ".join("" if cell is None else str(cell) for cell in row)
             if re.search(r"\$\s*\d|\d+\.\d+|\b\d+\b|%|included|at cost|no charge", joined, re.IGNORECASE):
                 hits += 1
@@ -318,7 +320,7 @@ class FeeFinder:
                 pending = None
                 return
             heading = pending[3] or FeeFinder._heading_on_page(pages, pending[1]) or "Tiered fee"
-            fee = FeeFinder._tier_fee(heading, _renumber(pending[0]), pending[4], "")
+            fee = FeeFinder._tier_fee(heading, _renumber(pending[0]), pending[4], pending[5])
             if pending[2]:
                 fee.source_sheet = pending[2]
             found.append(fee)
@@ -326,7 +328,7 @@ class FeeFinder:
 
         for grid, page, sheet in grids:
             cleaned = [["" if cell is None else str(cell) for cell in row] for row in grid]
-            key = FeeFinder._grid_key(cleaned)
+            key = (sheet or "", FeeFinder._grid_key(cleaned))
             if key in seen:
                 continue
             seen.add(key)
@@ -334,21 +336,68 @@ class FeeFinder:
             if not partial:
                 flush()
                 continue
-            heading = FeeFinder._tier_heading_from_grid(cleaned) or FeeFinder._heading_on_page(pages, page)
-            if pending is None:
-                pending = [partial, page, sheet, heading, [page] if page else []]
-            else:
+            heading = FeeFinder._tier_heading_from_grid(cleaned)
+            page_heading = FeeFinder._heading_on_page(pages, page)
+            condition = FeeFinder._tier_condition_from_grid(cleaned)
+            new_heading = bool(heading) or (
+                bool(page_heading) and pending is not None and page_heading != pending[3]
+            )
+            continues = (
+                pending is not None
+                and not sheet
+                and not pending[2]
+                and not new_heading
+                and pending[1] is not None
+                and page is not None
+                and page == pending[1] + 1
+                and FeeFinder._ranges_continue(pending[0], partial)
+            )
+            if continues:
                 pending[0].extend(partial)
-                if page and page not in pending[4]:
-                    pending[4].append(page)
-                if not pending[3]:
-                    pending[3] = heading
+                pending[4].append(page)
+                if condition and not pending[5]:
+                    pending[5] = condition
+                pending[1] = page
+                continue
+            flush()
+            pending = [partial, page, sheet, heading or FeeFinder._heading_on_page(pages, page), [page] if page else [], condition]
         flush()
         return found
 
     @staticmethod
+    def _ranges_continue(previous, following) -> bool:
+        if not previous or not following:
+            return False
+        last = previous[-1]
+        first = following[0]
+        if last.get("upper_bound") is None or first.get("lower_bound") is None:
+            return False
+        return first["lower_bound"] >= last["upper_bound"]
+
+    @staticmethod
+    def _tier_condition_from_grid(grid) -> str:
+        seen_tier = False
+        for row in grid:
+            values = [str(cell).strip() for cell in row if str(cell).strip()]
+            joined = " ".join(values)
+            if TIER_RANGE.search(joined) and TIER_RATE.search(joined) and not FeeFinder._year_span(joined):
+                seen_tier = True
+                continue
+            if seen_tier and CONDITION.search(joined):
+                return joined
+        return ""
+
+    @staticmethod
+    def _year_span(text: str) -> bool:
+        if "$" in (text or "") or re.search(r"\bto\b", text or "", re.IGNORECASE):
+            return False
+        return bool(re.search(r"\b(?:19|20)\d{2}\s*[-–]\s*(?:19|20)\d{2}\b", text or ""))
+
+    @staticmethod
     def _tier_range_row(values) -> bool:
         joined = " ".join(values)
+        if FeeFinder._year_span(joined):
+            return False
         return bool(TIER_RANGE.search(joined) and TIER_RATE.search(joined))
 
     @staticmethod
@@ -363,7 +412,7 @@ class FeeFinder:
             joined = " ".join(values)
             range_match = TIER_RANGE.search(joined)
             rate_match = TIER_RATE.search(joined)
-            if range_match and rate_match:
+            if range_match and rate_match and not FeeFinder._year_span(joined):
                 if range_match.group(1):
                     lower = AmountRules._decimal(range_match.group(1))
                     upper = AmountRules._decimal(range_match.group(2))
@@ -404,7 +453,7 @@ class FeeFinder:
             joined = " ".join(values)
             range_match = TIER_RANGE.search(joined)
             rate_match = TIER_RATE.search(joined)
-            if not (range_match and rate_match):
+            if FeeFinder._year_span(joined) or not (range_match and rate_match):
                 continue
             if range_match.group(1):
                 lower = AmountRules._decimal(range_match.group(1))
@@ -512,13 +561,16 @@ class FeeFinder:
         words = (line or "").split()
         if len(words) < 6:
             return False
+        # A table row ends with an amount. A prose sentence has a verb and keeps going.
+        if re.search(r"(\$\s*[\d,]+(?:\.\d+)?|\d+(?:\.\d+)?%|included|no charge|at cost)\s*$", line or "", re.IGNORECASE):
+            return False
         return bool(re.search(
-            r"\b(the|a|an|shall|must|will|may|is|are|was|were)\b", line or "", re.IGNORECASE))
+            r"\b(shall|must|will|may|pays?|billed|charged)\b", line or "", re.IGNORECASE))
 
     @staticmethod
     def _looks_like_title(text: str) -> bool:
         folded = (text or "").casefold()
-        return any(word in folded for word in ("agreement", "schedule", "exhibit"))
+        return any(word in folded for word in ("agreement", "schedule", "exhibit", "charges", "pricing", "contract"))
 
     @staticmethod
     def _sentence_chunks(body: str) -> list[str]:
@@ -530,14 +582,22 @@ class FeeFinder:
             if not current:
                 current = line
                 continue
-            next_is_fee = bool(AmountRules.DOLLAR.search(line) or AmountRules.PERCENT.search(line)
-                               or re.search(r"\b(at cost|included|no charge)\b", line, re.IGNORECASE))
-            continuation = bool(re.match(r"^(per|plus|of|and|under|for)\b", line, re.IGNORECASE))
+            next_has_amount = bool(AmountRules.DOLLAR.search(line) or AmountRules.PERCENT.search(line)
+                                   or re.search(r"\b(at cost|included|no charge)\b", line, re.IGNORECASE))
+            current_has_amount = bool(AmountRules.DOLLAR.search(current) or AmountRules.PERCENT.search(current))
+            continuation = bool(re.match(r"^(per|plus|of|and|under|for|payable)\b", line, re.IGNORECASE))
+            starts_with_amount = bool(re.match(r"^\$", line))
+            # A sentence that wraps before its amount stays one sentence.
+            # Two lines that each carry an amount stay separate fees.
             continues = (
                 not re.search(r"[.!?]$", current)
-                and not next_is_fee
-                and (continuation or not AmountRules.DOLLAR.search(current))
                 and not re.match(r"^([-*•]|\d+[.)])\s+", line)
+                and (
+                    continuation
+                    or starts_with_amount
+                    or (not current_has_amount and not next_has_amount)
+                    or (not current_has_amount and next_has_amount and not re.match(r"^[A-Z][a-z]+\s+\$", line))
+                )
             )
             if continues:
                 current = current + " " + line
@@ -558,7 +618,9 @@ class FeeFinder:
             return False
         if folded in ("fee amount unit", "fee amount", "service fee unit", "service unit fee"):
             return False
-        if re.fullmatch(r"(service|unit|fee|amount|basis|description)(\s+(service|unit|fee|amount|basis|description))*", folded):
+        if re.fullmatch(r"(service|unit|fee|fees|amount|rate|basis|description|notes|cost|charges|pricing)(\s+(service|unit|fee|fees|amount|rate|basis|description|notes|cost|charges|pricing))*", folded):
+            return False
+        if folded in ("annual charges", "contract pricing", "service fee notes", "service cost"):
             return False
         return True
 
@@ -766,6 +828,9 @@ class FeeFinder:
                 continue
             other_name = NameNorm.alias_key(other.name_as_written)
             if name and other_name and (name in other_name or other_name in name):
+                return True
+            source = (item.source_text or "").casefold()
+            if other.from_table and other.name_as_written and other.name_as_written.casefold() in source:
                 return True
         return False
 

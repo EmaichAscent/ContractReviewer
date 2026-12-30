@@ -64,52 +64,24 @@ def _raw_ocr_tokens(pdf_bytes, page_index=0):
     return [token.strip() for token in data.get("text", []) if token and token.strip()]
 
 
-_ONE_A = None
+HANDWRITTEN_WORDS = {
+    "margin.pdf": {"too", "expensive", "ask", "o00", "aok", "creasurer", "remove", "clause"},
+    "margin4.pdf": {"too", "costly", "ask", "aak", "cosntt", "board."},
+    "margin2.pdf": {"too", "expensive", "ask", "loo", "epperave", "asok,", "creaourer"},
+    "margin3.pdf": {"too", "expensive", "please", "waive", "remove", "this", "clause"},
+    "marginrepo.pdf": {"margin", "owner"},
+    "hand2.pdf": set("please waive parking permit renewal charges before summer begins again".split()),
+    "hand3.pdf": set("please waive parking permit renewal charges before summer begins again".split()),
+    "sig.pdf": {"jordan", "whitfield"},
+}
 
 
-def _one_a_pages(pdf_bytes, name):
-    """Read the same bytes with the Release 1A reader."""
+def _one_a_counts(name):
     import json
-    import subprocess
-    import sys
-    import tempfile
     from pathlib import Path
-    from types import SimpleNamespace
-
-    global _ONE_A
-    if _ONE_A is None:
-        root = Path(tempfile.mkdtemp()) / "one_a"
-        package = root / "feebench"
-        package.mkdir(parents=True)
-        repo = Path(__file__).resolve().parents[2]
-        listing = subprocess.check_output(
-            ["git", "ls-tree", "--name-only", "feature/cli-0a-foundation:fee-benchmark/feebench"],
-            cwd=repo, text=True,
-        )
-        for filename in listing.splitlines():
-            if not filename.endswith(".py"):
-                continue
-            data = subprocess.check_output(
-                ["git", "show", f"feature/cli-0a-foundation:fee-benchmark/feebench/{filename}"],
-                cwd=repo,
-            )
-            (package / filename).write_bytes(data)
-        _ONE_A = root
-    pdf_path = Path(tempfile.mkdtemp()) / name
-    pdf_path.write_bytes(pdf_bytes)
-    script = (
-        "import json,sys\n"
-        "from pathlib import Path\n"
-        "sys.path.insert(0, sys.argv[1])\n"
-        "from feebench.reading import DocumentReader\n"
-        "pages = DocumentReader.read(Path(sys.argv[2]), sys.argv[3]).pages\n"
-        "print(json.dumps([page.body for page in pages]))\n"
-    )
-    output = subprocess.check_output(
-        [sys.executable, "-c", script, str(_ONE_A), str(pdf_path), name],
-        cwd=str(_ONE_A),
-    )
-    return [SimpleNamespace(body=body) for body in json.loads(output)]
+    data = json.loads((Path(__file__).resolve().parent / "one_a_printed_words.json").read_text())
+    assert data["commit"].startswith("31e98e2")
+    return data["pages"][name]
 
 
 def _word_counts(text):
@@ -129,6 +101,7 @@ def test_tc_fu_031_6_5_printed_words_are_kept(admin_client, app, owner_engine):
         "uneven1.pdf": HandwritingPages.uneven(1),
         "uneven2.pdf": HandwritingPages.uneven(2),
         "clean-side.pdf": HandwritingPages.clean_side(),
+        "clean-margin-number.pdf": MadeUpDocs.clean_margin_print_pdf("margin-number"),
         "contract-scan.pdf": HandwritingPages.contract_scan(),
         "blurred-scan.pdf": HandwritingPages.blurred_scan(),
     }
@@ -146,24 +119,20 @@ def test_tc_fu_031_6_5_printed_words_are_kept(admin_client, app, owner_engine):
         drain(app)
         saved_pages = pages(owner_engine, file_id)
         assert saved_pages, name
-        old_pages = _one_a_pages(pdf, name)
+        old_pages = _one_a_counts(name)
         for index, page in enumerate(saved_pages):
             body = page["body"]
-            old_body = old_pages[index].body if index < len(old_pages) else ""
-            old_counts = _word_counts(old_body)
+            old_counts = old_pages[index] if index < len(old_pages) else {}
             new_counts = _word_counts(body)
-            if name in handwritten:
-                # Handwritten words may be held back. Every printed word 1A kept stays.
-                printed = [word for word in PRINTED_WORDS]
-                if name in ("hand2.pdf", "hand3.pdf", "sig.pdf"):
-                    printed = ["board", "directors", "quarter", "community", "notices", "owner"]
-                if name == "marginrepo.pdf":
-                    printed = ["printed", "heading", "letters", "board", "association"]
-                for word in printed:
-                    assert word in body.casefold(), (name, word, body)
-            else:
-                missing = old_counts - new_counts
-                assert not missing, (name, page["page_number"], missing, body, old_body)
+            skip = HANDWRITTEN_WORDS.get(name, set())
+            missing = {}
+            for word, count in old_counts.items():
+                bare = word.strip(".,;:()")
+                if bare in skip or word in skip:
+                    continue
+                if new_counts[word] < count:
+                    missing[word] = count - new_counts[word]
+            assert not missing, (name, page["page_number"], missing, body)
             if name == "ffx_amounts.pdf":
                 for label in ("Postage", "Copies", "Notices", "Scans"):
                     assert label in body, (name, label, body)
@@ -176,6 +145,11 @@ def test_tc_fu_031_6_5_printed_words_are_kept(admin_client, app, owner_engine):
                     assert amount in body, (name, amount, body)
             if name == "clean-side.pdf":
                 assert "These printed letters stay clear for local OCR." in body, body
+                assert "3.2" in body, body
+            if name == "clean-margin-number.pdf":
+                assert "b" in _word_counts(body), body
+            if name == "contract-scan.pdf":
+                assert "member" in body.casefold() and "inspect" in body.casefold(), body
             if name == "ff_section.pdf":
                 assert "3.2" in body, body
 

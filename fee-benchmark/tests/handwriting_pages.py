@@ -209,17 +209,7 @@ class HandwritingPages:
 
     @staticmethod
     def contract_scan() -> bytes:
-        lines = [
-            "1. Term. This Agreement begins on January 1 and runs for",
-            "one (1) year, unless ended under Section 8(b) or 9(a).",
-            "2. Compensation. The Association shall pay the Manager",
-            "a monthly fee of $1,250.00/month plus 5% of costs.",
-            "3. Notices. Send notices to office@example.com or by mail",
-            "to the address listed in Exhibit A, Suite 200-B.",
-            "4. Either party may end this Agreement on written notice.",
-        ]
-        im, _draw = _page(lines * 2)
-        return _pdf(im)
+        return MadeUpDocs.contract_markup_scan_pdf()
 
     @staticmethod
     def blurred_scan() -> bytes:
@@ -229,7 +219,7 @@ class HandwritingPages:
 
     @staticmethod
     def clean_side() -> bytes:
-        return MadeUpDocs.clean_margin_print_pdf("footer-number")
+        return MadeUpDocs.clean_margin_print_pdf("side-heading")
 
     @staticmethod
     def logo() -> bytes:

@@ -1016,10 +1016,6 @@ class OcrEngine:
             return set()
         column_right = sorted(printed_rights)[len(printed_rights) // 2]
         drop = set()
-        by_line = {}
-        for index, (token, score, line, box) in enumerate(words):
-            by_line.setdefault(line, []).append((index, token, score, box))
-        tails = []
         printed_height = 0
         heights = []
         for items in lines.values():
@@ -1028,54 +1024,38 @@ class OcrEngine:
                 heights.append(stats["height"])
         if heights:
             printed_height = sorted(heights)[len(heights) // 2]
-        for line, items in by_line.items():
-            ordered = sorted(items, key=lambda item: item[3][0])
-            previous_end = None
-            tail = []
-            for item in ordered:
-                _index, token, score, box = item
-                # A speck is not the end of the printed line.
-                if score < 60 and box[2] < 16 and box[3] < 16:
-                    continue
-                if previous_end is not None and box[0] > previous_end + 40:
-                    tail.append(item)
-                elif not tail:
-                    previous_end = box[0] + box[2]
-                else:
-                    tail.append(item)
-            # A short line that starts in the right margin is a note, not a column.
-            margin_line = False
-            if not tail and ordered and min(item[3][0] for item in ordered) > column_right + 40:
-                stats = OcrEngine._line_stats(image, [(token, score, box) for _index, token, score, box in ordered])
-                taller_line = printed_height and stats["height"] >= printed_height * 1.25
-                if taller_line or any(item[2] < 80 for item in ordered):
-                    tail = list(ordered)
-                    margin_line = True
-            if tail:
-                tails.append((tail, margin_line))
         # A repeated right-hand column of printed amounts or billing words stays.
-        column_hits = {}
-        for tail, _margin_line in tails:
-            if all(OcrEngine._printed_column_token(item[1]) or item[2] >= 80 for item in tail):
-                left = min(item[3][0] for item in tail)
-                column_hits[left // 30] = column_hits.get(left // 30, 0) + 1
-        for tail, margin_line in tails:
-            left = min(item[3][0] for item in tail)
-            printed_column = column_hits.get(left // 30, 0) >= 2
-            weak = any(item[2] < 80 for item in tail)
-            heights = [item[3][3] for item in tail if item[3][3] > 0]
-            taller = bool(printed_height and heights and max(heights) >= printed_height * 1.25)
-            confident_print = all(item[2] >= 90 for item in tail)
-            for index, token, score, _box in tail:
-                if OcrEngine._printed_amount(token):
+        right_hits = {}
+        for _token, score, _line, box in words:
+            if box[0] > column_right + 20 and score >= 75:
+                right_hits[box[0] // 30] = right_hits.get(box[0] // 30, 0) + 1
+        by_line = {}
+        for index, (token, score, line, box) in enumerate(words):
+            by_line.setdefault(line, []).append((index, token, score, box))
+        for items in by_line.values():
+            ordered = sorted(items, key=lambda item: item[3][0])
+            line_left = min(item[3][0] for item in ordered)
+            margin_line = line_left > column_right + 20
+            for index, token, score, box in ordered:
+                # A gap inside the printed column is still printed text.
+                if not margin_line and box[0] <= column_right + 20:
+                    continue
+                letters = sum(char.isalpha() for char in token)
+                bare = token.strip(".,;:()[]")
+                # A single printed letter or page mark stays, including a weak misread.
+                if (len(bare) == 1 and bare.isalpha()) or OcrEngine._printed_amount(token):
                     continue
                 if OcrEngine._neutral_token(token) and score >= 80:
                     continue
-                if printed_column and score >= 75 and not (margin_line and taller):
+                printed_column = right_hits.get(box[0] // 30, 0) >= 2 and (
+                    score >= 75 or OcrEngine._printed_column_token(token))
+                if printed_column and not margin_line:
                     continue
-                # Weak OCR score is handwriting evidence. A taller stroke counts
-                # when it is a margin line, or when the tail is not confident print.
-                if weak or (taller and (margin_line or not confident_print)):
+                taller = bool(printed_height and box[3] >= printed_height * 1.25)
+                weak = score < 80 and letters >= 2
+                # Positive handwriting evidence: a weak multi-letter score, or a
+                # stroke taller than the printed body, sitting past the text column.
+                if weak or taller:
                     drop.add(index)
         return drop
 
@@ -1115,6 +1095,9 @@ class OcrEngine:
                 letters = sum(ch.isalpha() for ch in tail)
                 # A short margin number is not a handwritten note.
                 if gap > 40 and right_token[2][0] > width * 0.55 and letters >= 4:
+                    tail_tokens = [item[0] for item in ordered[index + 1:]]
+                    if all(OcrEngine._printed_column_token(token) or OcrEngine._printed_amount(token) for token in tail_tokens):
+                        continue
                     return True
             if len(items) >= 4 and scores and sorted(scores)[len(scores) // 2] >= 80:
                 printed_lines += 1

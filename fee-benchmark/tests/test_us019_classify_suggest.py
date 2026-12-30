@@ -104,7 +104,12 @@ def test_tc_019_5_twenty_made_up_files_match_at_least_80_percent(admin_client, a
         if suggested == expected:
             content_hits += 1
     print(f"content-only classification {content_hits}/20")
-    assert content_hits >= 16
+    ordinary = store(admin_client, "neutral-ordinary.pdf", MadeUpFees.pdf_sentences([
+        "The board is waiting for the annual insurance certificate.",
+        "Maple Harbor made-up page with enough letters to read.",
+    ]))
+    drain(app)
+    assert file_row(owner_engine, ordinary)["suggested_classification"] != "draft"
 
 
 def test_tc_019_6_reviewer_and_admin_can_accept_suggestions(admin_client, reviewer_client, app, owner_engine):

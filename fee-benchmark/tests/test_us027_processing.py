@@ -117,6 +117,11 @@ def test_tc_027_7_reextraction_replaces_only_unedited_proposed_fees(admin_client
     assert approved_response.status_code in (200, 302), approved_response.data[:300]
     rejected_response = admin_client.post(f"/fees/{rejected}/state", data={"state": "Rejected"})
     assert rejected_response.status_code in (200, 302), rejected_response.data[:300]
+    with owner_engine.connect() as conn:
+        states = {row["id"]: row["state"] for row in conn.execute(text(
+            "SELECT id, state FROM fees WHERE id IN (:a, :b)"), {"a": approved, "b": rejected}).mappings()}
+    assert states[approved] == "Approved"
+    assert states[rejected] == "Rejected"
     with owner_engine.begin() as conn:
         edited = conn.execute(text("""INSERT INTO fees
             (name_as_written, amount_kind, amount, amount_text, source_file_id, source_text,
